@@ -158,7 +158,12 @@ enum UiCommand {
     Silent(Notification),
     Close(u32),
     CloseClient(u32),
-    Osd { channel: String, text: String },
+    Osd {
+        channel: String,
+        text: String,
+    },
+    /// The X connection has something to read (see `x_wake`).
+    XWake,
 }
 
 enum UiEvent {
@@ -286,6 +291,13 @@ impl NotifyIface {
 /// One worker owns every notification sound. It coalesces bursts, then spawns
 /// `nirux` and waits for it, so a notification can never leave a zombie behind.
 const SOUND_COALESCE: Duration = Duration::from_millis(200);
+/// How often the lock state is re-read without an X event while something is
+/// shown, and while nothing is.
+const LOCK_RECHECK_SHOWING: Duration = Duration::from_millis(250);
+const LOCK_RECHECK_IDLE: Duration = Duration::from_secs(30);
+/// Popups raise themselves over covering windows at most this often, so two
+/// always-on-top clients cannot fight in a tight loop.
+const RAISE_THROTTLE: Duration = Duration::from_millis(100);
 
 fn start_sound_worker() -> Sender<String> {
     let (tx, rx) = mpsc::channel::<String>();
@@ -841,6 +853,8 @@ struct Popup {
     /// Action key and its clickable rectangle inside the popup.
     hitboxes: Vec<(String, i16, i16, u16, u16)>,
     last_raise: Instant,
+    /// Covered again within the raise throttle: raise once it has passed.
+    raise_due: bool,
 }
 
 impl Popup {
@@ -856,6 +870,7 @@ impl Popup {
             &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
         )?;
         self.last_raise = Instant::now();
+        self.raise_due = false;
         Ok(())
     }
 }
@@ -922,6 +937,16 @@ struct Ui {
     pending: Vec<UiCommand>,
     lock_atom: Atom,
     last_lock_check: Instant,
+    /// A lock-related X event arrived: check the lock state at once.
+    lock_dirty: bool,
+    /// The locker window whose map state is followed through X events.
+    lock_watched: Option<Window>,
+    /// X events read while waiting for a reply; handled before the next wait.
+    backlog: VecDeque<Event>,
+    /// Answers the X wake thread once the events it announced were read.
+    wake_ack: Option<Sender<()>>,
+    /// An XWake arrived since the last acknowledgement.
+    x_woken: bool,
     height_limit: u16,
     width_limit: u16,
     origin_x: i16,
@@ -978,6 +1003,11 @@ impl Ui {
             pending: Vec::new(),
             lock_atom,
             last_lock_check: Instant::now() - Duration::from_secs(1),
+            lock_dirty: true,
+            lock_watched: None,
+            backlog: VecDeque::new(),
+            wake_ack: None,
+            x_woken: false,
             height_limit: area.h.min(geometry.height),
             width_limit: area.w.min(geometry.width),
             origin_x: area.x,
@@ -993,17 +1023,33 @@ impl Ui {
         })
     }
 
-    fn lock_established(&self) -> bool {
-        let Ok(cookie) = self
+    /// The locker's window, as published in `_NIRU_LOCK_READY`.
+    fn lock_window(&self) -> Option<Window> {
+        let cookie = self
             .c
             .get_property(false, self.root, self.lock_atom, AtomEnum::ANY, 0, 1)
-        else {
-            return false;
-        };
-        let Ok(reply) = cookie.reply() else {
-            return false;
-        };
-        let Some(window) = reply.value32().and_then(|mut v| v.next()) else {
+            .ok()?;
+        cookie.reply().ok()?.value32()?.next()
+    }
+
+    /// Follow the locker window's map, unmap and destroy, so a lock or an
+    /// unlock is seen when it happens instead of by polling.
+    fn watch_lock_window(&mut self) {
+        let window = self.lock_window();
+        if window == self.lock_watched {
+            return;
+        }
+        if let Some(w) = window {
+            let _ = self.c.change_window_attributes(
+                w,
+                &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY),
+            );
+        }
+        self.lock_watched = window;
+    }
+
+    fn lock_established(&self) -> bool {
+        let Some(window) = self.lock_window() else {
             return false;
         };
         self.c
@@ -1071,6 +1117,7 @@ impl Ui {
             actions: actions.to_vec(),
             hitboxes: Vec::new(),
             last_raise: Instant::now(),
+            raise_due: false,
         })
     }
 
@@ -1753,6 +1800,7 @@ impl Ui {
             UiCommand::Close(id) => self.close(id, 2, true),
             UiCommand::CloseClient(id) => self.close(id, 0, false),
             UiCommand::Osd { channel, text } => self.osd(&channel, &text),
+            UiCommand::XWake => Ok(()),
         }
     }
 
@@ -1816,6 +1864,11 @@ impl Ui {
     }
 
     fn accept_command(&mut self, command: UiCommand) -> Result<()> {
+        if matches!(command, UiCommand::XWake) {
+            // Only a wake-up: the loop reads the X events next.
+            self.x_woken = true;
+            return Ok(());
+        }
         // A command can wake the channel immediately after the screen locked,
         // before the periodic lock check runs. Never show it over the lock.
         if !self.locked && self.lock_established() {
@@ -1841,7 +1894,10 @@ impl Ui {
                 self.accept_command(command)?;
             }
             let mut handled = false;
-            while let Some(event) = self.c.poll_for_event()? {
+            while let Some(event) = match self.backlog.pop_front() {
+                Some(event) => Some(event),
+                None => self.c.poll_for_event()?,
+            } {
                 handled = true;
                 match event {
                     Event::ButtonPress(e) => {
@@ -1889,10 +1945,14 @@ impl Ui {
                     Event::VisibilityNotify(e) => {
                         if let Some(index) = self.popups.iter().position(|p| p.win == e.window) {
                             let popup = &mut self.popups[index];
-                            if e.state != Visibility::UNOBSCURED
-                                && popup.last_raise.elapsed() >= Duration::from_millis(100)
-                            {
+                            if e.state == Visibility::UNOBSCURED {
+                                popup.raise_due = false;
+                            } else if popup.last_raise.elapsed() >= RAISE_THROTTLE {
                                 popup.raise(&self.c)?;
+                            } else {
+                                // A window raised right after the last raise
+                                // must not win: raise again when allowed.
+                                popup.raise_due = true;
                             }
                         }
                     }
@@ -1906,6 +1966,21 @@ impl Ui {
                         }
                     }
                     Event::PropertyNotify(e)
+                        if e.window == self.root && e.atom == self.lock_atom =>
+                    {
+                        self.lock_dirty = true;
+                    }
+                    Event::MapNotify(e) if Some(e.window) == self.lock_watched => {
+                        self.lock_dirty = true;
+                    }
+                    Event::UnmapNotify(e) if Some(e.window) == self.lock_watched => {
+                        self.lock_dirty = true;
+                    }
+                    Event::DestroyNotify(e) if Some(e.window) == self.lock_watched => {
+                        self.lock_dirty = true;
+                        self.lock_watched = None;
+                    }
+                    Event::PropertyNotify(e)
                         if e.window == self.root
                             && (e.atom == self.config_serial || e.atom == self.theme_atom) =>
                     {
@@ -1915,10 +1990,26 @@ impl Ui {
                     _ => {}
                 }
             }
+            for popup in &mut self.popups {
+                if popup.raise_due && popup.last_raise.elapsed() >= RAISE_THROTTLE {
+                    popup.raise(&self.c)?;
+                }
+            }
             self.expire()?;
             self.tick_osd()?;
-            if self.last_lock_check.elapsed() >= Duration::from_millis(250) {
+            // The lock state follows X events (the root property and the
+            // locker window). While something is shown it is also re-read
+            // every 250 ms as before; otherwise every 30 s as a safety net.
+            let showing = !self.popups.is_empty() || self.osd.is_some();
+            let recheck = if showing {
+                LOCK_RECHECK_SHOWING
+            } else {
+                LOCK_RECHECK_IDLE
+            };
+            if self.lock_dirty || self.last_lock_check.elapsed() >= recheck {
+                self.lock_dirty = false;
                 self.last_lock_check = Instant::now();
+                self.watch_lock_window();
                 let locked = self.lock_established();
                 if locked != self.locked {
                     self.locked = locked;
@@ -1930,19 +2021,45 @@ impl Ui {
                     }
                 }
             }
+            // The wake thread waits until the events it announced are read.
+            if self.x_woken {
+                self.x_woken = false;
+                if let Some(ack) = self.wake_ack.as_ref() {
+                    let _ = ack.send(());
+                }
+            }
+            self.c.flush()?;
+            // Replies read above may have brought events along; handle them
+            // before sleeping, since the socket will not signal them again.
+            if let Some(event) = self.c.poll_for_event()? {
+                self.backlog.push_back(event);
+                continue;
+            }
             if !handled {
-                // The command channel wakes immediately for new notifications
-                // and OSDs. When nothing is displayed there is no need to poll
-                // X forty times per second: keep the existing 250 ms lock check
-                // cadence. Visible/expiring windows retain the short X event
-                // and expiry cadence for clicks, stacking and close deadlines.
+                // New notifications, OSDs and X events wake the loop at once
+                // (the X wake thread watches the connection). Without that
+                // thread, or while something moves or waits to expire, it
+                // keeps the short cadence for clicks, stacking and deadlines.
                 let wait = if self.osd_moving() {
                     // A gliding bar draws at about 120 Hz; it lasts 140 ms.
                     Duration::from_millis(8)
-                } else if self.popups.is_empty() && self.osd.is_none() && self.silent.is_empty() {
+                } else if showing {
+                    Duration::from_millis(25)
+                } else if self.wake_ack.is_none() {
                     Duration::from_millis(250)
                 } else {
-                    Duration::from_millis(25)
+                    // Nothing shown: sleep until a silent notification expires,
+                    // a lock re-check is due, or something arrives.
+                    let now = Instant::now();
+                    let next_silent = self
+                        .silent
+                        .iter()
+                        .map(|(_, at)| at.saturating_duration_since(now))
+                        .min();
+                    let next_check = recheck.saturating_sub(self.last_lock_check.elapsed());
+                    next_silent
+                        .map_or(next_check, |d| d.min(next_check))
+                        .max(Duration::from_millis(1))
                 };
                 match self.rx.recv_timeout(wait) {
                     Ok(command) => self.accept_command(command)?,
@@ -1954,6 +2071,47 @@ impl Ui {
             }
         }
     }
+}
+
+/// Wake the UI loop when the X connection becomes readable, so it can sleep
+/// without polling. The thread announces readability once, then waits until
+/// the loop has read the events before it polls again. Returns the channel the
+/// loop acknowledges on, or None when the connection has no pollable socket
+/// (the loop then keeps its short polling cadence).
+fn x_wake(c: &RustConnection, wake: Sender<UiCommand>) -> Option<Sender<()>> {
+    use std::os::fd::AsRawFd;
+    let fd = c.stream().as_raw_fd();
+    let (ack_tx, ack_rx) = mpsc::channel::<()>();
+    thread::Builder::new()
+        .name("nirunotify-xwake".into())
+        .spawn(move || loop {
+            let mut p = libc::pollfd {
+                fd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: one valid pollfd, owned by this frame.
+            let r = unsafe { libc::poll(&mut p, 1, -1) };
+            if r < 0 {
+                if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return;
+            }
+            if p.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+                let _ = wake.send(UiCommand::XWake);
+                return;
+            }
+            if wake.send(UiCommand::XWake).is_err() {
+                return;
+            }
+            // Wait until the loop has read what made the socket readable.
+            if ack_rx.recv().is_err() {
+                return;
+            }
+        })
+        .ok()?;
+    Some(ack_tx)
 }
 
 fn wrap(text: &str, width: usize, max_lines: usize) -> Vec<String> {
@@ -2028,6 +2186,7 @@ fn daemon() -> Result<()> {
     uevents::start(feedback.clone(), test_reader);
     network::start(feedback.clone());
     let (ui_tx, ui_rx) = mpsc::channel();
+    let ui_wake = ui_tx.clone();
     let (event_tx, event_rx) = mpsc::channel();
     let shared = Arc::new(Mutex::new(Shared {
         next_id: 1,
@@ -2060,6 +2219,7 @@ fn daemon() -> Result<()> {
     let control_shared = shared.clone();
     thread::spawn(move || control_server(control_shared));
     let mut ui = Ui::new(cfg, ui_rx, event_tx)?;
+    ui.wake_ack = x_wake(&ui.c, ui_wake);
     ui.run()
 }
 
