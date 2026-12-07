@@ -2,6 +2,20 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## Unreleased (p4-ipc)
+
+0.11.0 (needs nirux-ipc 0.2.0).
+
+### Changed
+
+- **The lock state, configuration serial, theme and monitor table come from
+  the NIRUX registry (`nirux-ipc`).** `_NIRU_LOCK_READY`,
+  `_NIRU_CONFIG_SERIAL`, `_NIRUWM_THEME` and `_NIRUWM_MONITORS` are interned
+  once at start; the monitor table is no longer interned again for every
+  popup placement. Names, formats and behaviour are unchanged (a lock counts
+  only while its window is viewable, as before), so this release works with
+  older and newer NIRULOCK and NIRUWM.
+
 ## 0.10.0
 
 - Built on NIRUKIT's theme and text layers (roadmap phase 2, step 7). The

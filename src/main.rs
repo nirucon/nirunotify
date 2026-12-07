@@ -706,15 +706,17 @@ fn intern(c: &RustConnection, name: &[u8]) -> Option<Atom> {
         .map(|r| r.atom)
 }
 
-fn focused_output(c: &RustConnection, root: Window) -> Option<(String, i16, i16)> {
-    let monitors = intern(c, b"_NIRUWM_MONITORS")?;
+fn focused_output(
+    c: &RustConnection,
+    atoms: &nirux_ipc::Atoms,
+    root: Window,
+) -> Option<(String, i16, i16)> {
     let current = intern(c, b"_NET_CURRENT_DESKTOP")?;
-    let table = c
-        .get_property(false, root, monitors, AtomEnum::ANY, 0, 4096)
-        .ok()?
-        .reply()
-        .ok()?;
-    let table = String::from_utf8_lossy(&table.value).to_string();
+    let table = atoms
+        .read_text(c, root, nirux_ipc::prop::MONITORS)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
     let current = c
         .get_property(false, root, current, AtomEnum::CARDINAL, 0, 1)
         .ok()?
@@ -732,7 +734,7 @@ fn focused_output(c: &RustConnection, root: Window) -> Option<(String, i16, i16)
 /// NIRUWM table it falls back to the pointer, then the RandR primary.
 /// `"pointer"`, `"primary"` or an output name select explicitly. The choice
 /// is made again for every surface, so it follows focus, hotplug and docking.
-fn monitor_area(c: &RustConnection, root: Window, choice: &str) -> Area {
+fn monitor_area(c: &RustConnection, atoms: &nirux_ipc::Atoms, root: Window, choice: &str) -> Area {
     let screen = &c.setup().roots[0];
     let fallback = Area {
         x: 0,
@@ -757,7 +759,7 @@ fn monitor_area(c: &RustConnection, root: Window, choice: &str) -> Area {
     let primary = || outs.iter().find(|(_, _, p)| *p).map(|(_, a, _)| *a);
     let named = |name: &str| outs.iter().find(|(n, _, _)| n == name).map(|(_, a, _)| *a);
     let chosen = match choice {
-        "" | "focused" => focused_output(c, root)
+        "" | "focused" => focused_output(c, atoms, root)
             .and_then(|(name, x, y)| {
                 named(&name).or_else(|| {
                     outs.iter()
@@ -935,7 +937,9 @@ struct Ui {
     /// When the screen locked (for the "While you were away" card).
     locked_since: Option<(Instant, std::time::SystemTime)>,
     pending: Vec<UiCommand>,
-    lock_atom: Atom,
+    /// The NIRUX registry (lock readiness, config serial, theme, monitors),
+    /// interned once.
+    atoms: nirux_ipc::Atoms,
     last_lock_check: Instant,
     /// A lock-related X event arrived: check the lock state at once.
     lock_dirty: bool,
@@ -953,8 +957,6 @@ struct Ui {
     origin_y: i16,
     reserved_top: u16,
     reserved_bottom: u16,
-    config_serial: Atom,
-    theme_atom: Atom,
     window_type_atom: Atom,
     window_state_atom: Atom,
     notification_type_atom: Atom,
@@ -966,9 +968,7 @@ impl Ui {
         let (c, screen) = x11rb::connect(None)?;
         let root = c.setup().roots[screen].root;
         let geometry = c.get_geometry(root)?.reply()?;
-        let lock_atom = c.intern_atom(false, b"_NIRU_LOCK_READY")?.reply()?.atom;
-        let config_serial = c.intern_atom(false, b"_NIRU_CONFIG_SERIAL")?.reply()?.atom;
-        let theme_atom = c.intern_atom(false, b"_NIRUWM_THEME")?.reply()?.atom;
+        let atoms = nirux_ipc::Atoms::new(&c).map_err(|e| e.to_string())?;
         let window_type_atom = c.intern_atom(false, b"_NET_WM_WINDOW_TYPE")?.reply()?.atom;
         let window_state_atom = c.intern_atom(false, b"_NET_WM_STATE")?.reply()?.atom;
         let notification_type_atom = c
@@ -983,7 +983,7 @@ impl Ui {
             root,
             &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
         )?;
-        let area = monitor_area(&c, root, &cfg.monitor);
+        let area = monitor_area(&c, &atoms, root, &cfg.monitor);
         let (reserved_top, reserved_bottom) = reserved_edges(&c, root, area);
         // Output changes (hotplug, docking, nirudisplay profiles) move the
         // area under the surfaces; follow them instead of the start-up layout.
@@ -1001,7 +1001,7 @@ impl Ui {
             locked: false,
             locked_since: None,
             pending: Vec::new(),
-            lock_atom,
+            atoms,
             last_lock_check: Instant::now() - Duration::from_secs(1),
             lock_dirty: true,
             lock_watched: None,
@@ -1014,8 +1014,6 @@ impl Ui {
             origin_y: area.y,
             reserved_top,
             reserved_bottom,
-            config_serial,
-            theme_atom,
             window_type_atom,
             window_state_atom,
             notification_type_atom,
@@ -1025,11 +1023,9 @@ impl Ui {
 
     /// The locker's window, as published in `_NIRU_LOCK_READY`.
     fn lock_window(&self) -> Option<Window> {
-        let cookie = self
-            .c
-            .get_property(false, self.root, self.lock_atom, AtomEnum::ANY, 0, 1)
-            .ok()?;
-        cookie.reply().ok()?.value32()?.next()
+        self.atoms
+            .read_window(&self.c, self.root, nirux_ipc::prop::LOCK_READY)
+            .ok()?
     }
 
     /// Follow the locker window's map, unmap and destroy, so a lock or an
@@ -1049,14 +1045,11 @@ impl Ui {
     }
 
     fn lock_established(&self) -> bool {
-        let Some(window) = self.lock_window() else {
-            return false;
-        };
-        self.c
-            .get_window_attributes(window)
+        self.atoms
+            .lock_window(&self.c, self.root)
             .ok()
-            .and_then(|r| r.reply().ok())
-            .is_some_and(|a| a.map_state == MapState::VIEWABLE)
+            .flatten()
+            .is_some()
     }
 
     fn create_popup(
@@ -1341,7 +1334,7 @@ impl Ui {
     /// Choose the monitor again (focus, pointer or output may have changed)
     /// and re-read the bar band on it. Returns whether the area moved.
     fn refresh_area(&mut self) -> bool {
-        let area = monitor_area(&self.c, self.root, &self.cfg.monitor);
+        let area = monitor_area(&self.c, &self.atoms, self.root, &self.cfg.monitor);
         let (top, bottom) = reserved_edges(&self.c, self.root, area);
         let (rw, rh) = self
             .c
@@ -1967,7 +1960,8 @@ impl Ui {
                         }
                     }
                     Event::PropertyNotify(e)
-                        if e.window == self.root && e.atom == self.lock_atom =>
+                        if e.window == self.root
+                            && self.atoms.is(e.atom, nirux_ipc::prop::LOCK_READY) =>
                     {
                         self.lock_dirty = true;
                     }
@@ -1983,7 +1977,8 @@ impl Ui {
                     }
                     Event::PropertyNotify(e)
                         if e.window == self.root
-                            && (e.atom == self.config_serial || e.atom == self.theme_atom) =>
+                            && (self.atoms.is(e.atom, nirux_ipc::prop::CONFIG_SERIAL)
+                                || self.atoms.is(e.atom, nirux_ipc::prop::THEME)) =>
                     {
                         self.reload_config()?;
                     }
