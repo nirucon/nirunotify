@@ -1368,6 +1368,7 @@ impl Ui {
     /// Re-read the shared NIRU configuration after a theme or reload command.
     /// A bad file keeps the last working palette, matching NIRUWM and NIRUBAR.
     fn reload_config(&mut self) -> Result<()> {
+        render::forget_font();
         let cfg = match Config::load() {
             Ok(cfg) => cfg,
             Err(e) => {
@@ -2224,6 +2225,7 @@ fn daemon() -> Result<()> {
 }
 
 fn main() {
+    nirukit::app::init("nirunotify");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = args.first().map(String::as_str).unwrap_or("");
     let result = match arg {

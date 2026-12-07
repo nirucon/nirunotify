@@ -1,6 +1,6 @@
 [package]
 name = "nirunotify"
-version = "0.9.1"
+version = "0.10.0"
 edition = "2021"
 rust-version = "1.85"
 license = "MIT"
@@ -10,7 +10,7 @@ description = "Native NIRU notification service"
 x11rb = { version = "0.13", features = ["randr"] }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
-ab_glyph = "0.2"
+nirukit = { git = "https://github.com/nirucon/nirukit", tag = "v0.4.0" }
 libc = "0.2"
 indexmap = "=2.7.1"
 zbus = { version = "4.4.0", default-features = false, features = ["async-io", "blocking"] }

@@ -475,12 +475,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "nirunotify"
-version = "0.9.1"
+name = "nirukit"
+version = "0.4.0"
+source = "git+https://github.com/nirucon/nirukit?tag=v0.4.0#18329e985451afaab8a41d8706795bbb168a67a6"
 dependencies = [
  "ab_glyph",
+ "libc",
+ "toml",
+ "x11rb",
+]
+
+[[package]]
+name = "nirunotify"
+version = "0.10.0"
+dependencies = [
  "indexmap",
  "libc",
+ "nirukit",
  "serde",
  "toml",
  "x11rb",

@@ -1,0 +1,32 @@
+# Changelog
+
+Earlier releases are described in their release notes and commit messages.
+
+## 0.10.0
+
+- Built on NIRUKIT's theme and text layers (roadmap phase 2, step 7). The
+  D-Bus service, windows, OSD, sounds, device events and the control
+  socket are unchanged.
+- Text: the font and its glyph masks come from NIRUKIT and are shared by
+  every popup and the OSD. Before, each notification ran `fc-match` and
+  read the whole font file twice (once to measure, once to draw) and
+  rasterised its glyphs again; now the font is mapped once, the `fc-match`
+  answer is cached between starts (asked again after a config reload or
+  when fontconfig's caches change, so a font installed later is found)
+  and each glyph is rasterised once. Still one font only: a character it
+  lacks is its missing-glyph box, as before.
+- Theme: the built-in palettes come from NIRUKIT (the same table as
+  NIRUWM's). User theme files, `appearance.toml` and the live reload on
+  `_NIRU_CONFIG_SERIAL` and `_NIRUWM_THEME` work as before.
+- Same look: the 15 golden images of NIRUKIT's `golden/nirunotify.sh` (a
+  stack of five notifications, characters the font lacks, the volume and
+  brightness OSD and a theme changed while the service runs, in three
+  themes) are identical, pixel for pixel, to 0.9.1.
+- Numbers (othala, JetBrainsMono Nerd Font, two rounds): a notification on
+  screen 22/20 ms -> 5/9 ms after the call (medians of 10); memory after
+  10 notifications 8.0 MB -> 6.2 MB (anonymous 3.1 MB -> 0.7 MB); memory
+  at rest and the time to own the bus name unchanged (5.4 to 5.6 MB,
+  3 ms); idle wakeups unchanged (65 and 67 -> 89 and 66 context switches
+  over 30 s, no CPU ticks; the 89 was a one-off); binary 5,488,920 ->
+  5,547,832 bytes (+1.1 %).
+- `install.sh` VERSION follows (`tests/installer_version.rs`).
