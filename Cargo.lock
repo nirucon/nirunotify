@@ -296,7 +296,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -476,8 +476,8 @@ dependencies = [
 
 [[package]]
 name = "nirukit"
-version = "0.4.0"
-source = "git+https://github.com/nirucon/nirukit?tag=v0.4.0#18329e985451afaab8a41d8706795bbb168a67a6"
+version = "0.5.0"
+source = "git+https://github.com/nirucon/nirukit?tag=v0.5.0#2415b1fda547def63b7f7be09effe5130cf139a5"
 dependencies = [
  "ab_glyph",
  "libc",
@@ -655,7 +655,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -773,7 +773,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
