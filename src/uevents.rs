@@ -1,7 +1,8 @@
 //! Power and device sounds from kernel uevents.
 //!
 //! One thread holds a `NETLINK_KOBJECT_UEVENT` socket and sleeps in `poll`
-//! until the kernel reports something: there is no timer while nothing
+//! until a device of a subsystem below changes (filtered in the kernel where
+//! udev runs, see [`crate::uevent`]): there is no timer while nothing
 //! happens. On an event it reads the few sysfs files that matter:
 //!
 //! - `power_supply`: the charger (`Mains`/`USB` with `online`) and the
@@ -422,8 +423,10 @@ pub struct Uevent {
 }
 
 impl Uevent {
-    /// `action@devpath\0KEY=value\0…`; udev's own messages are ignored.
+    /// `action@devpath\0KEY=value\0…` from the kernel, or the properties
+    /// of a udev message; a malformed udev message is ignored.
     pub fn parse(message: &[u8]) -> Option<Self> {
+        let message = crate::uevent::properties(message);
         if message.starts_with(b"libudev") {
             return None;
         }
@@ -574,33 +577,14 @@ impl Watcher {
     }
 }
 
+/// The subsystems this watcher plays sounds for.
+const SUBSYSTEMS: [&str; 5] = ["power_supply", "usb", "sound", "drm", "bluetooth"];
+
+/// Device events of [`SUBSYSTEMS`] only, where udev lets the kernel filter
+/// them (see [`crate::uevent`]): other devices no longer wake the thread.
 fn open_netlink() -> Option<RawFd> {
-    const NETLINK_KOBJECT_UEVENT: libc::c_int = 15;
-    let fd = unsafe {
-        libc::socket(
-            libc::AF_NETLINK,
-            libc::SOCK_DGRAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK,
-            NETLINK_KOBJECT_UEVENT,
-        )
-    };
-    if fd < 0 {
-        return None;
-    }
-    let mut addr: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
-    addr.nl_family = libc::AF_NETLINK as libc::sa_family_t;
-    addr.nl_groups = 1; // kernel broadcasts
-    let bound = unsafe {
-        libc::bind(
-            fd,
-            &addr as *const libc::sockaddr_nl as *const libc::sockaddr,
-            std::mem::size_of::<libc::sockaddr_nl>() as libc::socklen_t,
-        )
-    };
-    if bound != 0 {
-        unsafe { libc::close(fd) };
-        return None;
-    }
-    Some(fd)
+    use std::os::fd::IntoRawFd;
+    crate::uevent::UeventSocket::open(&SUBSYSTEMS).map(IntoRawFd::into_raw_fd)
 }
 
 /// Turn a test line (`ACTION=add SUBSYSTEM=usb …`) into a uevent message.
@@ -964,6 +948,18 @@ mod tests {
         assert_eq!(bt.device(&on), Some(true));
         assert_eq!(e.device(&on), None);
         assert_eq!(Uevent::parse(b"libudev\0\xfe\xed"), None);
+        // A udev broadcast: the properties after its header.
+        let mut udev = b"libudev\0".to_vec();
+        udev.extend_from_slice(&0xfeed_cafe_u32.to_be_bytes());
+        for word in [40u32, 40, 51, 0, 0, 0, 0] {
+            udev.extend_from_slice(&word.to_ne_bytes());
+        }
+        udev.extend_from_slice(b"ACTION=change\0SUBSYSTEM=power_supply\0DEVPATH=/d/AC\0");
+        let e = Uevent::parse(&udev).unwrap();
+        assert_eq!(
+            (e.action.as_str(), e.subsystem.as_str()),
+            ("change", "power_supply")
+        );
     }
 
     fn tree(name: &str) -> PathBuf {

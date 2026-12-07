@@ -11,6 +11,14 @@ Earlier releases are described in their release notes and commit messages.
   blocking 1.7 kept that thread alive after its work and woke it every
   500 ms for as long as the daemon ran. The lock file pins blocking 1.6.1,
   whose idle threads exit after half a second. Nothing else changes.
+- **Device events are filtered in the kernel.** Where udev runs, the
+  device event socket reads udev's broadcast with a classic BPF filter
+  (libudev's own encoding) that passes only the subsystems needed
+  (power_supply, usb, sound, drm, bluetooth), so a noisy device (a thermal
+  zone reporting every second) no longer wakes the process. Without udev,
+  or when the filter is refused, the kernel's broadcast is read unfiltered
+  as before. `NIRU_UEVENT_KERNEL=1` forces that. The code is
+  `src/uevent.rs`, the same file in NIRUBAR, NIRUNOTIFY and NIRUWM.
 
 ## 0.11.0
 
