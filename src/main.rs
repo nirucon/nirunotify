@@ -966,6 +966,9 @@ struct Ui {
 impl Ui {
     fn new(cfg: Config, rx: Receiver<UiCommand>, events: Sender<UiEvent>) -> Result<Self> {
         let (c, screen) = x11rb::connect(None)?;
+        // HiDPI: NIRU_UI_SCALE, ui_scale or Xft.dpi, as every NIRUKIT app.
+        let ui_scale = nirukit::look::detect_scale(&c, screen);
+        let cfg = cfg.scaled(ui_scale);
         let root = c.setup().roots[screen].root;
         let geometry = c.get_geometry(root)?.reply()?;
         let atoms = nirux_ipc::Atoms::new(&c).map_err(|e| e.to_string())?;
@@ -1363,7 +1366,7 @@ impl Ui {
     fn reload_config(&mut self) -> Result<()> {
         render::forget_font();
         let cfg = match Config::load() {
-            Ok(cfg) => cfg,
+            Ok(cfg) => cfg.scaled(nirukit::look::scale()),
             Err(e) => {
                 eprintln!("nirunotify: reload rejected: {e}");
                 return Ok(());

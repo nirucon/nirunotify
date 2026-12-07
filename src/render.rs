@@ -399,18 +399,21 @@ fn load_font(font_path: Option<&str>) -> crate::Result<Text> {
         }
         // fontconfig, when it is installed, knows the system best; then the
         // usual paths, across distributions.
-        None => Text::matching(MONO, MONO_FILES).map_err(|e| {
-            format!(
-                "no monospaced font found ({e}). Install a font (for example ttf-dejavu, \
-                 fonts-dejavu-core or dejavu-fonts-ttf) or set font_path in the config"
-            )
+        None => Text::matching(nirukit::look::MONO_PATTERN, MONO_FILES).map_err(|e| {
+            nirukit::look::Problem::new("find a monospaced font", e)
+                .next(
+                    "Install a font (for example ttf-dejavu, fonts-dejavu-core or \
+                     dejavu-fonts-ttf) or set font_path in the config",
+                )
+                .to_string()
         })?,
     };
     // One font only: a character it lacks is its missing-glyph box.
     Ok(text.without_symbols())
 }
 
-const MONO: &str = "JetBrainsMono Nerd Font,DejaVu Sans Mono:style=Regular";
+// The pattern is the suite's (`nirukit::look::MONO_PATTERN`); these files
+// are tried when fontconfig finds nothing.
 const MONO_FILES: &[&str] = &[
     "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
