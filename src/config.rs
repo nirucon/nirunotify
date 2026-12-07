@@ -325,6 +325,18 @@ fn suite_palette_from(base: &std::path::Path) -> Palette {
 }
 
 impl Config {
+    /// The configuration at a HiDPI scale (`nirukit::look::scale`): the
+    /// font, the width and the margin grow with it; at 1 nothing changes.
+    pub fn scaled(mut self, scale: f32) -> Self {
+        if (scale - 1.0).abs() < 0.001 {
+            return self;
+        }
+        self.font_size = (self.font_size * scale).clamp(6.0, 100.0);
+        self.width = (f32::from(self.width) * scale).round().clamp(220.0, 2250.0) as u16;
+        self.margin = (f32::from(self.margin) * scale).round().clamp(0.0, 250.0) as i16;
+        self
+    }
+
     pub fn load() -> Result<Self> {
         let path = path();
         let text = match std::fs::read_to_string(&path) {
@@ -512,5 +524,15 @@ mod tests {
             blend(custom.background, custom.foreground, 0.08)
         );
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn hidpi_scale_grows_font_width_and_margin() {
+        let c = Config::default();
+        assert_eq!(c.clone().scaled(1.0), c);
+        let s = c.clone().scaled(1.5);
+        assert_eq!(s.font_size, c.font_size * 1.5);
+        assert_eq!(s.width, 540);
+        assert_eq!(s.margin, 18);
     }
 }

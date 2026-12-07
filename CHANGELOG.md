@@ -2,7 +2,9 @@
 
 Earlier releases are described in their release notes and commit messages.
 
-## Unreleased (p45-idle)
+## 0.12.0 (2026-12-07)
+
+Needs NIRUKIT 0.6.0.
 
 ### Changed
 
@@ -19,6 +21,16 @@ Earlier releases are described in their release notes and commit messages.
   or when the filter is refused, the kernel's broadcast is read unfiltered
   as before. `NIRU_UEVENT_KERNEL=1` forces that. The code is
   `src/uevent.rs`, the same file in NIRUBAR, NIRUNOTIFY and NIRUWM.
+- **HiDPI.** The notifications and the OSD grow with the suite's scale
+  (`nirukit::look`): `NIRU_UI_SCALE` (0.75 to 2.5, `1` turns it off), else
+  `ui_scale` at the top of `~/.config/niruwm/appearance.toml` (a number, or
+  `"auto"` for the monitor's physical size), else `Xft.dpi` / 96. The font
+  size, the width and the margin are scaled; at scale 1 nothing changes.
+- The font is found with the suite's one monospace pattern
+  (`nirukit::look::MONO_PATTERN`, which also tries JetBrains Mono before
+  DejaVu Sans Mono), and a missing font is reported as "Could not find a
+  monospaced font: REASON. Install a font ... or set font_path in the
+  config."
 
 ## 0.11.0
 

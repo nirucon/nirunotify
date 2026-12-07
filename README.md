@@ -172,6 +172,11 @@ from the shared NIRUWM appearance unless set here.
 | `position` | `top-right` | `top-right`, `top-left`, `bottom-right` or `bottom-left` |
 | `font_size`, `font_path` | `14.0`, unset | Font override |
 
+On a HiDPI screen the font size, width and margin grow with the suite's scale: `NIRU_UI_SCALE`
+(0.75 to 2.5, `1` turns it off), else `ui_scale` at the top of
+`~/.config/niruwm/appearance.toml` (a number, or `"auto"` for the monitor's
+physical size), else `Xft.dpi` / 96.
+
 `nirunotify --check-config` prints the effective settings and what the uevent
 watcher reads now.
 
