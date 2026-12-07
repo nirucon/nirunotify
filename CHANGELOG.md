@@ -2,6 +2,16 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## Unreleased (p45-idle)
+
+### Changed
+
+- **Idle wakeups: 2.2 per second down to about 0.1.** The D-Bus stack
+  (zbus) reads the session bus cookie on a `blocking` pool thread, and
+  blocking 1.7 kept that thread alive after its work and woke it every
+  500 ms for as long as the daemon ran. The lock file pins blocking 1.6.1,
+  whose idle threads exit after half a second. Nothing else changes.
+
 ## 0.11.0
 
 Needs nirux-ipc 0.2.0.
