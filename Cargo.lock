@@ -502,7 +502,7 @@ dependencies = [
 [[package]]
 name = "nirux-ipc"
 version = "0.2.0"
-source = "git+https://github.com/nirucon/nirux-ipc?tag=v0.2.0#dea029cc225c507eee82628bf9c1730b54f2cad1"
+source = "git+https://github.com/nirucon/nirux-ipc?tag=v0.2.0#76cc28a91fd75d1e2ec49e2b7336fc96d7332d21"
 dependencies = [
  "libc",
  "x11rb",
