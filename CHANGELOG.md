@@ -2,9 +2,9 @@
 
 Earlier releases are described in their release notes and commit messages.
 
-## Unreleased (p4-ipc)
+## 0.11.0
 
-0.11.0 (needs nirux-ipc 0.2.0).
+Needs nirux-ipc 0.2.0.
 
 ### Changed
 
