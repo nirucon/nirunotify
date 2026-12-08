@@ -2,6 +2,16 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## Unreleased (b-tidy)
+
+Version 0.12.1. Tests only; the program itself is unchanged.
+
+- Tests: every test that starts helpers (Xvfb, dbus-daemon, dbus-monitor,
+  fixtures) runs in a process group of its own (`tests/pgroup.sh`, with
+  setsid). When the test ends, fails or is interrupted, whatever is still
+  in that group is ended, so a run leaves no orphans behind. Only that
+  group is signalled.
+
 ## 0.12.0 (2026-12-07)
 
 Needs NIRUKIT 0.6.0.
