@@ -296,7 +296,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -502,8 +502,8 @@ dependencies = [
 
 [[package]]
 name = "nirux-ipc"
-version = "0.2.0"
-source = "git+https://github.com/nirucon/nirux-ipc?tag=v0.2.0#76cc28a91fd75d1e2ec49e2b7336fc96d7332d21"
+version = "0.3.0"
+source = "git+https://github.com/nirucon/nirux-ipc?tag=v0.3.0#a3c1bb242c8e4a9f23e3e7ad4aa4d4deab89616c"
 dependencies = [
  "libc",
  "x11rb",
@@ -666,7 +666,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -784,7 +784,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
