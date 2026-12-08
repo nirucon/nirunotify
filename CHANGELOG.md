@@ -2,6 +2,13 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## Unreleased (b-ipc): 0.12.1
+
+Internal cleanup, no change in behaviour. Needs nirux-ipc 0.3.0.
+
+- The device event socket for power and device sounds comes from
+  `nirux_ipc::uevent` instead of a copied file.
+
 ## 0.12.0 (2026-12-07)
 
 Needs NIRUKIT 0.6.0.

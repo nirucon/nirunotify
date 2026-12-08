@@ -2,7 +2,7 @@
 //!
 //! One thread holds a `NETLINK_KOBJECT_UEVENT` socket and sleeps in `poll`
 //! until a device of a subsystem below changes (filtered in the kernel where
-//! udev runs, see [`crate::uevent`]): there is no timer while nothing
+//! udev runs, see [`nirux_ipc::uevent`]): there is no timer while nothing
 //! happens. On an event it reads the few sysfs files that matter:
 //!
 //! - `power_supply`: the charger (`Mains`/`USB` with `online`) and the
@@ -426,7 +426,7 @@ impl Uevent {
     /// `action@devpath\0KEY=value\0…` from the kernel, or the properties
     /// of a udev message; a malformed udev message is ignored.
     pub fn parse(message: &[u8]) -> Option<Self> {
-        let message = crate::uevent::properties(message);
+        let message = nirux_ipc::uevent::properties(message);
         if message.starts_with(b"libudev") {
             return None;
         }
@@ -581,10 +581,10 @@ impl Watcher {
 const SUBSYSTEMS: [&str; 5] = ["power_supply", "usb", "sound", "drm", "bluetooth"];
 
 /// Device events of [`SUBSYSTEMS`] only, where udev lets the kernel filter
-/// them (see [`crate::uevent`]): other devices no longer wake the thread.
+/// them (see [`nirux_ipc::uevent`]): other devices no longer wake the thread.
 fn open_netlink() -> Option<RawFd> {
     use std::os::fd::IntoRawFd;
-    crate::uevent::UeventSocket::open(&SUBSYSTEMS).map(IntoRawFd::into_raw_fd)
+    nirux_ipc::uevent::UeventSocket::open(&SUBSYSTEMS).map(IntoRawFd::into_raw_fd)
 }
 
 /// Turn a test line (`ACTION=add SUBSYSTEM=usb …`) into a uevent message.

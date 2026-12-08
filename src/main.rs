@@ -10,7 +10,6 @@ mod network;
 mod osd;
 mod render;
 mod sounds;
-mod uevent;
 mod uevents;
 
 use config::{Config, Position};
