@@ -2,6 +2,9 @@
 # Feedback, power and device sounds through a real daemon (D-Bus + Xvfb).
 # A fake pw-play records what would play; a fake sysfs tree and injected
 # uevents stand in for the charger, the battery, USB and monitors.
+# Its own process group: whatever it starts ends with it (tests/pgroup.sh).
+# shellcheck disable=SC1091
+. "$(dirname "$0")/pgroup.sh"
 set -eu
 BIN=${1:?usage: sounds-smoke.sh BIN}
 BIN=$(CDPATH='' cd -- "$(dirname "$BIN")" && pwd)/$(basename "$BIN")

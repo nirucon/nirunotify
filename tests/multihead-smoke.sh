@@ -2,6 +2,9 @@
 # Two stacked screens: the OSD and notifications follow the NIRUWM focused
 # screen, stay clear of that screen's bar, and the OSD is reused while a key
 # repeats instead of being recreated.
+# Its own process group: whatever it starts ends with it (tests/pgroup.sh).
+# shellcheck disable=SC1091
+. "$(dirname "$0")/pgroup.sh"
 set -eu
 BIN=${1:?usage: multihead-smoke.sh BIN}
 BIN=$(CDPATH='' cd -- "$(dirname "$BIN")" && pwd)/$(basename "$BIN")

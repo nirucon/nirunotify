@@ -2,12 +2,18 @@
 
 Earlier releases are described in their release notes and commit messages.
 
-## Unreleased (b-ipc): 0.12.1
+## 0.12.1 (2026-12-08)
 
-Internal cleanup, no change in behaviour. Needs nirux-ipc 0.3.0.
+Internal cleanup and test hygiene, no change in behaviour. Needs nirux-ipc
+0.3.0.
 
 - The device event socket for power and device sounds comes from
   `nirux_ipc::uevent` instead of a copied file.
+- Tests: every test that starts helpers (Xvfb, dbus-daemon, dbus-monitor,
+  fixtures) runs in a process group of its own (`tests/pgroup.sh`, with
+  setsid). When the test ends, fails or is interrupted, whatever is still
+  in that group is ended, so a run leaves no orphans behind. Only that
+  group is signalled.
 
 ## 0.12.0 (2026-12-07)
 

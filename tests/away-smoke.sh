@@ -4,6 +4,9 @@
 # Real D-Bus and X11 in a private Xvfb. Takes a little over a minute.
 #
 #   tests/away-smoke.sh BIN [SCREENSHOT.png]
+# Its own process group: whatever it starts ends with it (tests/pgroup.sh).
+# shellcheck disable=SC1091
+. "$(dirname "$0")/pgroup.sh"
 set -eu
 BIN=${1:?usage: away-smoke.sh BIN [SCREENSHOT]}
 BIN=$(CDPATH='' cd -- "$(dirname "$BIN")" && pwd)/$(basename "$BIN")
