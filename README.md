@@ -29,6 +29,15 @@ an existing one; NIRUWM falls back to Dunst when NIRUNOTIFY is not installed.
   and keeps clear of the bar on that screen only.
 - Do Not Disturb, critical-timeout policy and memory-only history (100
   entries), controlled over a Unix-socket CLI.
+- A notification centre (`nirunotify --center`, also from NIRUBAR and
+  NIRUPANEL): the history newest first, grouped by app, with the time, do
+  not disturb, Clear all, and per notification Open and Dismiss. It is a
+  window of its own that exists only while it is open and follows new
+  notifications without polling. ![The notification centre](docs/screenshots/center.png)
+- NIRUX notices that name what they are about (the `x-nirux-open` hint, for
+  example `nirusettings --show niruwm:battery.frugal`) get a **Settings…**
+  action that NIRUNOTIFY runs itself, also from the centre after the sender
+  has gone. Only NIRUSETTINGS, NIRULAUNCHER and `nirux manual` may be named.
 - Suppressed while NIRULOCK's `_NIRU_LOCK_READY` names a live lock window.
 - "While you were away": after a lock of 10 minutes or more, what came
   meanwhile is one card per unlock (how many per app and the newest line,
@@ -81,6 +90,9 @@ nirunotify                                   # run the service
 notify-send "Hello" "Body"                   # any client works
 nirunotify --dnd on|off|toggle|status
 nirunotify --history
+nirunotify --center                          # open or close the notification centre
+nirunotify --open ID [KEY]                   # what a notification is about, as the centre's Open
+nirunotify --forget ID                       # drop one notification from the history
 nirunotify --count
 nirunotify --dismiss ID
 nirunotify --clear
@@ -90,6 +102,20 @@ nirunotify --sound auth-fail
 nirunotify --check-config
 nirunotify --version
 ```
+
+### The notification centre
+
+`nirunotify --center` opens the centre; the same command closes it. Keys:
+`Up`/`Down`, `Home`/`End` and `PageUp`/`PageDown` move, `Enter` opens what a
+notification is about (its default action while the app still listens, or a
+NIRUX notice's settings), `Delete` dismisses it, `Ctrl+L` clears all, `D`
+switches do not disturb and `Esc` closes. A click selects, a second click
+opens, a right click dismisses. The history stays in memory only and ends
+with the session.
+
+Control socket commands for other programs: `history2` (every field, see
+`src/history.rs`), `open ID [KEY]`, `forget ID`, `center`, and `watch` (one
+line per change until the connection closes).
 
 ### System sounds
 

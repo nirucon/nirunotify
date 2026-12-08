@@ -2,6 +2,24 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## Unreleased
+
+### Added
+
+- **Notification centre**, `nirunotify --center` (a toggle): the session's
+  notifications newest first, grouped by app, with the time, do not
+  disturb, Clear all, and Open and Dismiss per notification. A window of its
+  own, only while it is open; it sleeps on a `watch` connection to the
+  daemon and reads the history again only when it changes.
+- The `x-nirux-open` hint (and `x-nirux-open-label`): a NIRUX notice names
+  what opens its subject, for example `nirusettings --show
+  niruwm:battery.frugal`. NIRUNOTIFY offers it as an action and runs it
+  itself, also after the sender has gone. Only NIRUSETTINGS, NIRULAUNCHER
+  and `nirux manual` are allowed, with plain arguments.
+- Control socket: `history2`, `open ID [KEY]`, `forget ID`, `watch`,
+  `center`; CLI `--center`, `--open ID [KEY]`, `--forget ID`.
+- `tests/center-smoke.sh`: the centre in Xvfb and a private D-Bus.
+
 ## 0.12.1 (2026-12-08)
 
 Internal cleanup and test hygiene, no change in behaviour. Needs nirux-ipc

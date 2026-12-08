@@ -5,7 +5,9 @@
 //! never steal keyboard focus. The session lock suppresses and queues private
 //! content until it is established that the lock is gone.
 
+mod center;
 mod config;
+mod history;
 mod network;
 mod osd;
 mod render;
@@ -48,6 +50,10 @@ struct Notification {
     urgency: u8,
     timeout_ms: u64,
     actions: Vec<(String, String)>,
+    /// When it came (Unix seconds), for the notification centre.
+    time: u64,
+    /// What NIRUNOTIFY opens itself for its `x-nirux-open` action.
+    opens: Option<Vec<String>>,
 }
 
 /// The id of the "While you were away" card; no client ever gets it.
@@ -162,6 +168,11 @@ enum UiCommand {
         channel: String,
         text: String,
     },
+    /// Use an action of a notification, as a click on it would.
+    Activate {
+        id: u32,
+        key: String,
+    },
     /// The X connection has something to read (see `x_wake`).
     XWake,
 }
@@ -184,6 +195,80 @@ struct Shared {
     feedback: Sender<sounds::Request>,
     /// Injected test uevents (NIRUNOTIFY_TEST_UEVENTS=1 only).
     test_uevents: Option<std::fs::File>,
+    /// Notification centres waiting to hear that the history changed
+    /// (`watch` on the control socket); each gets one line per change.
+    watchers: Vec<UnixStream>,
+}
+
+/// The most notification centres that may watch at once.
+const MAX_WATCHERS: usize = 8;
+
+impl Shared {
+    /// Tell the watching notification centres that the history or the do
+    /// not disturb state changed. A centre that went away is dropped; one
+    /// that has not read its last line yet keeps it (one line is enough).
+    fn changed(&mut self) {
+        self.watchers.retain_mut(|w| match w.write(b"c\n") {
+            Ok(_) => true,
+            Err(e) => e.kind() == std::io::ErrorKind::WouldBlock,
+        });
+    }
+
+    /// The history as `history2` hands it out.
+    fn history2(&self) -> String {
+        self.history
+            .iter()
+            .map(|n| {
+                history::Entry {
+                    id: n.id,
+                    time: n.time,
+                    urgency: n.urgency,
+                    live: self.notifications.contains_key(&n.id),
+                    app: n.app.clone(),
+                    summary: n.summary.clone(),
+                    body: n.body.clone(),
+                    actions: n.actions.clone(),
+                    opens: n.opens.is_some(),
+                }
+                .encode()
+            })
+            .collect()
+    }
+}
+
+/// Start an `x-nirux-open` command line (checked by `history::open_argv`)
+/// and reap it on a thread, so no zombie is left.
+fn open_command(argv: &[String]) {
+    let Some((program, args)) = argv.split_first() else {
+        return;
+    };
+    match std::process::Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(mut child) => {
+            thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        Err(e) => eprintln!("nirunotify: cannot start {program}: {e}"),
+    }
+}
+
+/// Open the notification centre: this binary with `--center`.
+fn spawn_center() -> std::result::Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let child = std::process::Command::new(exe)
+        .arg("--center")
+        .stdin(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let mut child = child;
+    thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 struct NotifyIface {
@@ -210,12 +295,29 @@ impl NotifyIface {
             .and_then(|v| u8::try_from(v).ok())
             .unwrap_or(1)
             .min(2);
-        let actions: Vec<(String, String)> = actions
+        let mut actions: Vec<(String, String)> = actions
             .chunks_exact(2)
             .take(4)
-            .filter(|pair| !pair[0].is_empty())
+            .filter(|pair| !pair[0].is_empty() && pair[0] != history::OPEN_KEY)
             .map(|pair| (truncate(&pair[0], 64), truncate(&pair[1], 80)))
             .collect();
+        // NIRUX's own notices name what opens their subject; NIRUNOTIFY
+        // offers it as an action and runs it itself, also after the sender
+        // has gone (only NIRUX's settings, launcher and manual).
+        let hint_text = |key: &str| {
+            hints
+                .get(key)
+                .and_then(|v| <&str>::try_from(v).ok())
+                .map(str::to_string)
+        };
+        let opens = hint_text(history::OPEN_HINT).and_then(|line| history::open_argv(&line));
+        if opens.is_some() && actions.len() < 4 {
+            let label = hint_text(history::OPEN_LABEL_HINT)
+                .map(|l| truncate(&l, 40))
+                .filter(|l| !l.trim().is_empty())
+                .unwrap_or_else(|| "Settings…".into());
+            actions.push((history::OPEN_KEY.into(), label));
+        }
         let timeout_ms = if expire_timeout < 0 {
             None
         } else {
@@ -237,6 +339,8 @@ impl NotifyIface {
             urgency,
             timeout_ms: timeout_ms.unwrap_or(u64::MAX),
             actions,
+            time: history::now_secs(),
+            opens,
         };
         shared.notifications.insert(id, notification.clone());
         shared.history.push_back(notification.clone());
@@ -254,6 +358,7 @@ impl NotifyIface {
             };
             shared.notifications.remove(&old_id);
         }
+        shared.changed();
         if !shared.dnd || (urgency == 2 && shared.critical_ignore_dnd) {
             let _ = shared.ui.send(UiCommand::Show(notification));
             if !suppress_sound(&hints) {
@@ -409,7 +514,11 @@ fn router(
     while let Ok(event) = events.recv() {
         match event {
             UiEvent::Closed { id, reason } => {
-                shared.lock().unwrap().notifications.remove(&id);
+                {
+                    let mut shared = shared.lock().unwrap();
+                    shared.notifications.remove(&id);
+                    shared.changed();
+                }
                 let _ = connection.emit_signal(
                     None::<&str>,
                     OBJECT_PATH,
@@ -419,7 +528,11 @@ fn router(
                 );
             }
             UiEvent::ClientClose(id) => {
-                shared.lock().unwrap().notifications.remove(&id);
+                {
+                    let mut shared = shared.lock().unwrap();
+                    shared.notifications.remove(&id);
+                    shared.changed();
+                }
                 let _ = connection.emit_signal(
                     None::<&str>,
                     OBJECT_PATH,
@@ -429,7 +542,11 @@ fn router(
                 );
             }
             UiEvent::Action { id, key } => {
-                shared.lock().unwrap().notifications.remove(&id);
+                {
+                    let mut shared = shared.lock().unwrap();
+                    shared.notifications.remove(&id);
+                    shared.changed();
+                }
                 let _ = connection.emit_signal(
                     None::<&str>,
                     OBJECT_PATH,
@@ -498,6 +615,9 @@ fn control_server(shared: Arc<Mutex<Shared>>) {
             "dnd" => {
                 let action = parts.next().unwrap_or("status");
                 let mut state = shared.lock().unwrap();
+                if action != "status" {
+                    state.changed();
+                }
                 match action {
                     "on" => {
                         state.dnd = true;
@@ -530,9 +650,74 @@ fn control_server(shared: Arc<Mutex<Shared>>) {
                 out
             }
             "clear" => {
-                shared.lock().unwrap().history.clear();
+                let mut state = shared.lock().unwrap();
+                state.history.clear();
+                state.changed();
                 "history cleared\n".into()
             }
+            // The centre's view: every field, see `history.rs`.
+            "history2" => shared.lock().unwrap().history2(),
+            // Drop one notification from the history (and its popup).
+            "forget" => match parts.next().and_then(|v| v.parse::<u32>().ok()) {
+                Some(id) => {
+                    let mut state = shared.lock().unwrap();
+                    state.history.retain(|n| n.id != id);
+                    let _ = state.ui.send(UiCommand::Close(id));
+                    state.changed();
+                    format!("forgot {id}\n")
+                }
+                None => "forget needs an id\n".into(),
+            },
+            // `open ID [KEY]`: what the notification is about, as the
+            // centre's Open does (see `history::Entry::open_key`).
+            "open" => {
+                let id = parts.next().and_then(|v| v.parse::<u32>().ok());
+                let key = parts.next().map(str::to_string);
+                let state = shared.lock().unwrap();
+                let found = id.and_then(|id| state.history.iter().find(|n| n.id == id));
+                match found {
+                    None => "open needs the id of a notification in the history\n".into(),
+                    Some(n) => {
+                        let entry = history::Entry {
+                            live: state.notifications.contains_key(&n.id),
+                            actions: n.actions.clone(),
+                            opens: n.opens.is_some(),
+                            ..Default::default()
+                        };
+                        let key = key.or_else(|| entry.open_key().map(str::to_string));
+                        match key {
+                            Some(k) if k == history::OPEN_KEY => {
+                                if let Some(argv) = &n.opens {
+                                    open_command(argv);
+                                }
+                                let _ = state.ui.send(UiCommand::Close(n.id));
+                                "opened\n".into()
+                            }
+                            Some(k) if entry.live && n.actions.iter().any(|(a, _)| *a == k) => {
+                                let _ = state.ui.send(UiCommand::Activate { id: n.id, key: k });
+                                "opened\n".into()
+                            }
+                            _ => "nothing to open: the sender is gone or has no action\n".into(),
+                        }
+                    }
+                }
+            }
+            // A notification centre: one line per change, until it closes.
+            "watch" => {
+                let mut state = shared.lock().unwrap();
+                if state.watchers.len() >= MAX_WATCHERS {
+                    "too many watchers\n".into()
+                } else {
+                    let _ = stream.write_all(b"ok\n");
+                    let _ = stream.set_nonblocking(true);
+                    state.watchers.push(stream);
+                    continue;
+                }
+            }
+            "center" => match spawn_center() {
+                Ok(()) => "ok\n".into(),
+                Err(e) => format!("cannot open the notification centre: {e}\n"),
+            },
             "dismiss" => {
                 let id = parts.next().and_then(|v| v.parse::<u32>().ok());
                 match id {
@@ -562,7 +747,7 @@ fn control_server(shared: Arc<Mutex<Shared>>) {
                 let n = shared.lock().unwrap().notifications.len();
                 format!("{n}\n")
             }
-            _ => "commands: dnd, history, clear, dismiss ID, osd CHANNEL TEXT, sound EVENT [LEVEL], visible\n".into(),
+            _ => "commands: dnd, history, history2, clear, forget ID, open ID [KEY], dismiss ID, watch, center, osd CHANNEL TEXT, sound EVENT [LEVEL], visible\n".into(),
         };
         let _ = stream.write_all(reply.as_bytes());
     }
@@ -1736,6 +1921,11 @@ impl Ui {
     fn activate_command(&mut self, id: u32, key: &str) -> Result<()> {
         if let Some(index) = self.popups.iter().position(|p| p.id == Some(id)) {
             let popup = self.popups.remove(index);
+            if key == history::OPEN_KEY {
+                if let Some(argv) = popup.notification.as_ref().and_then(|n| n.opens.as_ref()) {
+                    open_command(argv);
+                }
+            }
             popup.destroy(&self.c);
             self.layout()?;
         }
@@ -1797,6 +1987,7 @@ impl Ui {
             UiCommand::Close(id) => self.close(id, 2, true),
             UiCommand::CloseClient(id) => self.close(id, 0, false),
             UiCommand::Osd { channel, text } => self.osd(&channel, &text),
+            UiCommand::Activate { id, key } => self.activate_command(id, &key),
             UiCommand::XWake => Ok(()),
         }
     }
@@ -1842,6 +2033,8 @@ impl Ui {
             urgency: 1,
             timeout_ms: AWAY_CARD_MS,
             actions: Vec::new(),
+            time: history::now_secs(),
+            opens: None,
         })
     }
 
@@ -2197,6 +2390,7 @@ fn daemon() -> Result<()> {
         sound: start_sound_worker(),
         feedback,
         test_uevents: test_writer,
+        watchers: Vec::new(),
     }));
     let iface = NotifyIface {
         shared: shared.clone(),
@@ -2241,6 +2435,18 @@ fn main() {
             control(&format!("dnd {action}")).map(|r| print!("{r}"))
         }
         "--history" => control("history").map(|r| print!("{r}")),
+        // What a notification is about (as the centre's Open), and dropping
+        // one from the history.
+        "--open" if args.len() > 1 => {
+            control(&format!("open {}", args[1..].join(" "))).map(|r| print!("{r}"))
+        }
+        "--open" => Err("--open needs an id".into()),
+        "--forget" => match args.get(1) {
+            Some(id) => control(&format!("forget {id}")).map(|r| print!("{r}")),
+            None => Err("--forget needs an id".into()),
+        },
+        // The notification centre: opens it, or closes the open one.
+        "--center" => center::run(),
         "--count" => control("visible").map(|r| print!("{}", r.trim())),
         "--clear" => control("clear").map(|r| print!("{r}")),
         "--dismiss" => match args.get(1) {
@@ -2278,11 +2484,11 @@ fn main() {
         }),
         "" => daemon(),
         "--help" => {
-            println!("Usage: nirunotify [--dnd on|off|toggle|status|--history|--count|--clear|--dismiss ID|--osd CHANNEL TEXT [--sound EVENT [LEVEL]]|--sound EVENT [LEVEL]|--check-config|--version]");
+            println!("Usage: nirunotify [--dnd on|off|toggle|status|--history|--center|--open ID [KEY]|--forget ID|--count|--clear|--dismiss ID|--osd CHANNEL TEXT [--sound EVENT [LEVEL]]|--sound EVENT [LEVEL]|--check-config|--version]");
             Ok(())
         }
         _ => {
-            eprintln!("Usage: nirunotify [--dnd on|off|toggle|status|--history|--count|--clear|--dismiss ID|--osd CHANNEL TEXT [--sound EVENT [LEVEL]]|--sound EVENT [LEVEL]|--check-config|--version]");
+            eprintln!("Usage: nirunotify [--dnd on|off|toggle|status|--history|--center|--open ID [KEY]|--forget ID|--count|--clear|--dismiss ID|--osd CHANNEL TEXT [--sound EVENT [LEVEL]]|--sound EVENT [LEVEL]|--check-config|--version]");
             std::process::exit(2);
         }
     };
@@ -2342,6 +2548,8 @@ mod hint_tests {
             urgency: 1,
             timeout_ms: u64::MAX,
             actions: Vec::new(),
+            time: 0,
+            opens: None,
         }
     }
 
