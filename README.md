@@ -43,7 +43,8 @@ an existing one; NIRUWM falls back to Dunst when NIRUNOTIFY is not installed.
   meanwhile is one card per unlock (how many per app and the newest line,
   new files in Downloads) instead of a pile of popups. Urgent notifications
   still show on their own, and every client still gets its close signal.
-- Hardware OSD for volume and brightness: label, icon, the value and a level
+- Hardware OSD for volume and brightness: label, icon (Nirufont, else a Nerd
+  Font glyph), the value and a level
   bar in the theme accent that glides to the new level. A held key reuses the
   same box, `Muted` keeps the last level greyed out and a press against 0 %
   or 100 % lights the bar briefly. For example `nirunotify --osd volume 45%`.
@@ -196,7 +197,7 @@ from the shared NIRUWM appearance unless set here.
 | `away_after_minutes` | `10` | How long the screen must have been locked for that card (1 to 240) |
 | `monitor` | `""` | Empty or `focused` = NIRUWM focused screen, `pointer`, `primary`, or an output name |
 | `position` | `top-right` | `top-right`, `top-left`, `bottom-right` or `bottom-left` |
-| `font_size`, `font_path` | `14.0`, unset | Font override |
+| `font_size`, `font_path` | `14.0`, unset | Font override (default: Nirufont Mono, else JetBrains Mono or DejaVu Sans Mono) |
 
 On a HiDPI screen the font size, width and margin grow with the suite's scale: `NIRU_UI_SCALE`
 (0.75 to 2.5, `1` turns it off), else `ui_scale` at the top of

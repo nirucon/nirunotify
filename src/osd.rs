@@ -53,7 +53,53 @@ pub fn label(channel: &str) -> String {
     }
 }
 
-/// Nerd Font icon candidates for a channel, used only when the font has it.
+/// The icon candidates for a channel, best first: the Nirufont icon (Solid
+/// when muted), then the Nerd Font glyph of before. The OSD draws the first
+/// one the font has, and none when it has neither.
+pub fn icons(channel: &str, level: Option<u32>, muted: bool) -> [Option<char>; 2] {
+    [
+        nirufont_icon(channel, level, muted),
+        icon(channel, level, muted),
+    ]
+}
+
+/// The Nirufont icon for a channel.
+pub fn nirufont_icon(channel: &str, level: Option<u32>, muted: bool) -> Option<char> {
+    use nirukit::icons as nf;
+    match channel {
+        "volume" if muted => Some(nf::solid(nf::VOLUME_MUTE)),
+        "volume" => Some(match level.unwrap_or(50) {
+            0 => nf::VOLUME_OFF,
+            1..=33 => nf::VOLUME_LOW,
+            34..=66 => nf::VOLUME_MEDIUM,
+            _ => nf::VOLUME_HIGH,
+        }),
+        "brightness" => Some(match level.unwrap_or(50) {
+            0..=33 => nf::BRIGHTNESS_LOW,
+            34..=66 => nf::BRIGHTNESS_MEDIUM,
+            _ => nf::BRIGHTNESS_HIGH,
+        }),
+        "mic" | "microphone" if muted => Some(nf::solid(nf::MIC_OFF)),
+        "mic" | "microphone" => Some(nf::MIC),
+        "keyboard-brightness" | "kbd-brightness" => Some(nf::KBD_BRIGHTNESS),
+        "night-light" => Some(nf::NIGHT_LIGHT),
+        _ => None,
+    }
+}
+
+/// The Nirufont icon of a notification's urgency (0 low, 1 normal, 2
+/// critical, drawn Solid).
+pub fn urgency_icon(urgency: u8) -> char {
+    use nirukit::icons as nf;
+    match urgency {
+        0 => nf::URGENCY_LOW,
+        2 => nf::solid(nf::URGENCY_CRITICAL),
+        _ => nf::URGENCY_NORMAL,
+    }
+}
+
+/// Nerd Font icon candidates for a channel, used only when the font has it
+/// (the fallback for a computer without Nirufont).
 pub fn icon(channel: &str, level: Option<u32>, muted: bool) -> Option<char> {
     match channel {
         "volume" if muted => Some('\u{f075f}'),
@@ -151,6 +197,16 @@ mod tests {
         assert_eq!(icon("volume", Some(90), false), Some('\u{f057e}'));
         assert_eq!(icon("volume", Some(0), false), Some('\u{f0581}'));
         assert_eq!(icon("volume", Some(90), true), Some('\u{f075f}'));
+        // Nirufont first, the Nerd Font glyph after it.
+        use nirukit::icons as nf;
+        assert_eq!(
+            icons("volume", Some(90), false),
+            [Some(nf::VOLUME_HIGH), Some('\u{f057e}')]
+        );
+        assert_eq!(icons("mic", None, true)[0], Some(nf::solid(nf::MIC_OFF)));
+        assert_eq!(icons("battery", None, false), [None, None]);
+        assert_eq!(urgency_icon(2), nf::solid(nf::URGENCY_CRITICAL));
+        assert_eq!(urgency_icon(0), nf::URGENCY_LOW);
         assert_eq!(icon("other", None, false), None);
     }
 

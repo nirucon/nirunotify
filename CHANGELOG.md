@@ -2,6 +2,26 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## 0.14.0 (2026-12-12)
+
+### Changed
+
+- **Nirufont Mono is the default font** through NIRUKIT 0.11.0's monospace
+  pattern (Nirufont Mono, then JetBrainsMono Nerd Font, JetBrains Mono,
+  DejaVu Sans Mono), so the old fonts remain the fallback; `font_path` still
+  wins. The popups, the OSD and the notification centre keep their
+  monospaced design.
+- **OSD icons from Nirufont**: volume (off, low, medium, high, Solid mute),
+  brightness (low, medium, high), microphone (Solid when muted), keyboard
+  light and a new `night-light` channel icon. The OSD draws the first icon
+  the font has: Nirufont, then the Nerd Font glyph of before, then none.
+- **Urgency icons**: popups and the notification centre show
+  urgency-low, urgency-normal or urgency-critical (Solid, in the error
+  colour) before the summary when the font has them. The centre's title has
+  the notification-centre icon and Do not disturb its own icon (Solid while
+  on). Without Nirufont everything is drawn as before.
+- NIRUKIT 0.11.0 (was 0.6.0).
+
 ## 0.13.0 (2026-12-08)
 
 ### Added

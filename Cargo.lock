@@ -296,7 +296,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -475,19 +475,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "nirufont-icons"
+version = "0.1.0"
+source = "git+https://github.com/nirucon/nirufont?tag=v0.1.0#5a1d22797073af51c67d63cde1c6739b36488b07"
+
+[[package]]
 name = "nirukit"
-version = "0.6.0"
-source = "git+https://github.com/nirucon/nirukit?tag=v0.6.0#c6832f28f0ca2f59e7756c3fc2abba467381a954"
+version = "0.11.0"
+source = "git+https://github.com/nirucon/nirukit?tag=v0.11.0#b83fa55c951c28262b5c44bd6b1d326a21a498d1"
 dependencies = [
  "ab_glyph",
  "libc",
+ "nirufont-icons",
  "toml",
  "x11rb",
 ]
 
 [[package]]
 name = "nirunotify"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "blocking",
  "indexmap",
@@ -666,7 +672,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -784,7 +790,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

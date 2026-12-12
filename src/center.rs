@@ -307,13 +307,32 @@ impl App for Center {
             0 => "NOTIFICATIONS".to_string(),
             n => format!("NOTIFICATIONS · {n}"),
         };
-        f.text.draw(f.cv, pad, y, &title, self.body, pal.foreground);
+        let mut tx = pad;
+        let bell = nirukit::icons::NOTIFICATION_CENTRE;
+        if f.text.has(bell) {
+            let s = bell.to_string();
+            f.text.draw(f.cv, tx, y, &s, self.body, pal.accent);
+            tx += f.text.width(&s, self.body) + Self::px(6);
+        }
+        f.text.draw(f.cv, tx, y, &title, self.body, pal.foreground);
         let bh = self.small.height + Self::px(6);
-        let dnd_label = match self.dnd {
+        let dnd_text = match self.dnd {
             Some(true) => "Do not disturb: on",
             Some(false) => "Do not disturb: off",
             None => "Do not disturb: ?",
         };
+        // The Do not disturb icon (Solid while it is on), when the font has it.
+        let dnd_icon = if self.dnd == Some(true) {
+            nirukit::icons::solid(nirukit::icons::DND)
+        } else {
+            nirukit::icons::DND
+        };
+        let dnd_label = if f.text.has(dnd_icon) {
+            format!("{dnd_icon} {dnd_text}")
+        } else {
+            dnd_text.to_string()
+        };
+        let dnd_label = dnd_label.as_str();
         let clear_w = f.text.width("Clear all", self.small) + Self::px(16);
         let dnd_w = f.text.width(dnd_label, self.small) + Self::px(16);
         let bx = w - pad - clear_w;
@@ -435,11 +454,26 @@ impl App for Center {
                             self.small,
                             pal.muted,
                         );
-                        let room = inner - ww - Self::px(16);
+                        // The urgency icon before the summary, in the urgency's
+                        // colour (Solid for critical), when the font has it.
+                        let mut sx = pad + Self::px(4);
+                        let icon = crate::osd::urgency_icon(e.urgency);
+                        if f.text.has(icon) {
+                            let s = icon.to_string();
+                            let colour = match e.urgency {
+                                0 => pal.muted,
+                                2 => pal.error,
+                                _ => pal.accent,
+                            };
+                            f.text
+                                .draw(f.cv, sx, ry + Self::px(5), &s, self.body, colour);
+                            sx += f.text.width(&s, self.body) + Self::px(6);
+                        }
+                        let room = inner - ww - Self::px(16) - (sx - pad - Self::px(4));
                         let summary = f.text.ellipsize(&e.summary, self.body, room);
                         f.text.draw(
                             f.cv,
-                            pad + Self::px(4),
+                            sx,
                             ry + Self::px(5),
                             &summary,
                             self.body,

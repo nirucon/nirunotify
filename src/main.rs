@@ -1410,10 +1410,34 @@ impl Ui {
             .unwrap_or_default();
         let line_step = (p.renderer.line_height + 6).max(12);
         let mut baseline = padding + p.renderer.line_height;
+        // The urgency icon before the title, in the stripe's colour, when the
+        // font has it (Nirufont); the title moves two cells and a space.
+        let urgency = notification.as_ref().map(|n| n.urgency);
+        let mut title_x = padding + 6;
+        if let Some(u) = urgency {
+            let icon = osd::urgency_icon(u);
+            if p.renderer.has_glyph(icon) {
+                let colour = match u {
+                    0 => pal.muted,
+                    2 => pal.error,
+                    _ => pal.accent,
+                };
+                p.renderer.line(
+                    &self.c,
+                    gc,
+                    title_x,
+                    baseline,
+                    &icon.to_string(),
+                    colour,
+                    pal.surface,
+                )?;
+                title_x += p.renderer.advance * 3;
+            }
+        }
         p.renderer.line(
             &self.c,
             gc,
-            padding + 6,
+            title_x,
             baseline,
             &title,
             pal.foreground,
@@ -1817,8 +1841,10 @@ impl Ui {
         let big_ascent = o.renderer.ascent_at(m.big);
         let baseline = m.padding + big_ascent;
         let mut x = m.padding;
-        if let Some(icon) =
-            osd::icon(&o.channel, o.level, o.muted).filter(|&i| o.renderer.has_glyph(i))
+        if let Some(icon) = osd::icons(&o.channel, o.level, o.muted)
+            .into_iter()
+            .flatten()
+            .find(|&i| o.renderer.has_glyph(i))
         {
             o.renderer.line_at_size(
                 &self.c,
