@@ -2,6 +2,33 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## Unreleased
+
+### Added
+
+- **Do not disturb levels.** `--dnd meeting` lets only calls, reminders,
+  urgent notifications and the apps in the new `dnd_allow` list pop up;
+  `--dnd hold` keeps everything back (no popups, no notification, device,
+  network or power sounds) except urgent notifications, and going back to
+  `off` shows one card, "N notifications while you focused", that opens the
+  notification centre. While the screen is presented or shared
+  (`_NIRUWM_PRESENTING`), nothing pops up at any level.
+- **Timed do not disturb.** `--dnd on|meeting|hold --minutes N` or
+  `--until HH:MM` ends by itself; the level and its end live in
+  `~/.local/state/nirunotify/dnd`, so a timed level survives a restart and a
+  reboot. One deadline, no polling.
+- `--dnd status` prints `dnd off`, `dnd on`, `dnd meeting` or `dnd hold`,
+  with ` until HH:MM` while timed; the control socket mirrors the CLI.
+- The notification centre's header shows the level and its end.
+- `tests/dnd-smoke.sh` (CI): meeting, presenting, hold and its card, timers
+  across a restart.
+
+### Changed
+
+- `--dnd` with an unknown word exits with status 1 and the usage.
+- The centre's active buttons pick the text colour that stands out on the
+  accent, so a dark accent in a light theme stays readable.
+
 ## 0.14.0 (2026-12-12)
 
 ### Changed

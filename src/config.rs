@@ -21,6 +21,8 @@ pub struct Config {
     pub max_timeout_ms: u64,
     pub critical_timeout_ms: u64,
     pub critical_ignore_dnd: bool,
+    /// Apps whose notifications still pop up during `--dnd meeting`.
+    pub dnd_allow: Vec<String>,
     /// After a lock of at least `away_after_minutes`, what arrived meanwhile
     /// is shown as one "While you were away" card instead of a pile.
     pub away_summary: bool,
@@ -109,6 +111,7 @@ impl Default for Config {
             max_timeout_ms: 60_000,
             critical_timeout_ms: 30_000,
             critical_ignore_dnd: false,
+            dnd_allow: crate::dnd::default_allow(),
             away_summary: true,
             away_after_minutes: 10,
             monitor: String::new(),
@@ -376,6 +379,18 @@ impl Config {
         if let Some(b) = v.get("critical_ignore_dnd").and_then(|x| x.as_bool()) {
             cfg.critical_ignore_dnd = b;
         }
+        if let Some(list) = v.get("dnd_allow") {
+            let Some(items) = list.as_array() else {
+                return Err("dnd_allow must be a list of app names".into());
+            };
+            cfg.dnd_allow = items
+                .iter()
+                .filter_map(|x| x.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .take(64)
+                .collect();
+        }
         if let Some(b) = v.get("away_summary").and_then(|x| x.as_bool()) {
             cfg.away_summary = b;
         }
@@ -431,7 +446,7 @@ impl Config {
 
     pub fn describe(&self) -> String {
         format!(
-            "config: {}\ntheme: {}\nwidth: {}\nmargin: {}\nmax visible: {}\ntimeouts: {}..{} ms (critical {})\ncritical ignores DND: {}\naway summary: {} (after {} min)\nmonitor: {}\nfont: {} {}\nposition: {:?}\npalette: background={:06x} surface={:06x} foreground={:06x} muted={:06x} border={:06x} accent={:06x} warning={:06x} error={:06x}",
+            "config: {}\ntheme: {}\nwidth: {}\nmargin: {}\nmax visible: {}\ntimeouts: {}..{} ms (critical {})\ncritical ignores DND: {}\nmeeting allows: {}\naway summary: {} (after {} min)\nmonitor: {}\nfont: {} {}\nposition: {:?}\npalette: background={:06x} surface={:06x} foreground={:06x} muted={:06x} border={:06x} accent={:06x} warning={:06x} error={:06x}",
             path().display(),
             self.theme,
             self.width,
@@ -441,6 +456,11 @@ impl Config {
             self.max_timeout_ms,
             self.critical_timeout_ms,
             self.critical_ignore_dnd,
+            if self.dnd_allow.is_empty() {
+                "calls and reminders only".to_string()
+            } else {
+                self.dnd_allow.join(", ")
+            },
             if self.away_summary { "on" } else { "off" },
             self.away_after_minutes,
             if self.monitor.is_empty() { "focused" } else { &self.monitor },
@@ -462,6 +482,19 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dnd_allow_defaults_and_overrides() {
+        let c = Config::from_value(&toml::Value::Table(Default::default())).unwrap();
+        assert!(c.dnd_allow.iter().any(|a| a == "Calendar"));
+        let v: toml::Value = "dnd_allow = [\"Slack\", \" \", \"zoom\"]".parse().unwrap();
+        let c = Config::from_value(&v).unwrap();
+        assert_eq!(c.dnd_allow, vec!["Slack".to_string(), "zoom".to_string()]);
+        let v: toml::Value = "dnd_allow = []".parse().unwrap();
+        assert!(Config::from_value(&v).unwrap().dnd_allow.is_empty());
+        let v: toml::Value = "dnd_allow = \"Slack\"".parse().unwrap();
+        assert!(Config::from_value(&v).is_err());
+    }
 
     #[test]
     fn bounds_are_clamped() {

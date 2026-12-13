@@ -89,7 +89,9 @@ already owns the bus name.
 ```sh
 nirunotify                                   # run the service
 notify-send "Hello" "Body"                   # any client works
-nirunotify --dnd on|off|toggle|status
+nirunotify --dnd on|off|toggle|meeting|hold|status
+nirunotify --dnd on --minutes 25             # ends by itself (also meeting and hold)
+nirunotify --dnd hold --until 14:30
 nirunotify --history
 nirunotify --center                          # open or close the notification centre
 nirunotify --open ID [KEY]                   # what a notification is about, as the centre's Open
@@ -103,6 +105,39 @@ nirunotify --sound auth-fail
 nirunotify --check-config
 nirunotify --version
 ```
+
+### Do not disturb
+
+`--dnd` sets a level and prints the status line: `dnd off`, `dnd on`,
+`dnd meeting` or `dnd hold`, followed by ` until HH:MM` while it is timed.
+The control socket takes the same words (`dnd hold --minutes 50`), and
+`niructl dnd` and the NIRUWM work modes pass them through.
+
+| Level | What pops up | Sounds |
+|---|---|---|
+| `off` | everything | all |
+| `on` | nothing (urgent ones with `critical_ignore_dnd = true`) | notification and reminder sounds held |
+| `meeting` | calls, reminders, urgent notifications and the apps in `dnd_allow` | notification and reminder sounds held |
+| `hold` | only urgent (critical) notifications | also device, network, power and update sounds held |
+
+- A call is a notification with the freedesktop `call` or `call.incoming`
+  category, the boolean hint `x-nirux-call`, or text such as "Incoming
+  call" (Teams and Zoom send calls as messages). Reminders are the
+  `x-nirux.calendar` category (the NIRUBAR calendar) and the apps listed in
+  `dnd_allow`.
+- While the screen is presented or shared (the root property
+  `_NIRUWM_PRESENTING`, set by NIRUPRES and `niructl present on`), nothing
+  pops up at any level but `off`, not even urgent notifications.
+- `hold` counts what it kept back. Going from `hold` to `off` shows one card,
+  "N notifications while you focused"; a click opens the notification
+  centre. Everything stays in the history at every level.
+- `--minutes N` (1 to 1440) or `--until HH:MM` (the next such local time)
+  ends the level by itself. The level and its end are kept in
+  `$XDG_STATE_HOME/nirunotify/dnd` (`~/.local/state/nirunotify/dnd`), so a
+  timed level survives a restart and a reboot, and a level without a timer
+  survives a restart within the same boot. The timer is one deadline, not a
+  poll.
+- The notification centre shows the level and its end in its header.
 
 ### The notification centre
 
@@ -192,7 +227,8 @@ from the shared NIRUWM appearance unless set here.
 | `default_timeout_ms` | `6000` | Timeout when a client sends -1 |
 | `max_timeout_ms` | `60000` | Upper bound for any timeout, including a persistent 0 |
 | `critical_timeout_ms` | `30000` | Timeout for urgent notifications |
-| `critical_ignore_dnd` | `false` | Let urgent notifications through DND |
+| `critical_ignore_dnd` | `false` | Let urgent notifications through `--dnd on` |
+| `dnd_allow` | `["Calendar", "nirureminder", "NIRU Reminder", "Reminders"]` | Apps that still pop up during `--dnd meeting` (case does not matter; `[]` = calls and reminders only). Read at start |
 | `away_summary` | `true` | After a long lock, show one "While you were away" card instead of every notification that came |
 | `away_after_minutes` | `10` | How long the screen must have been locked for that card (1 to 240) |
 | `monitor` | `""` | Empty or `focused` = NIRUWM focused screen, `pointer`, `primary`, or an output name |

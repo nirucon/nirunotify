@@ -73,7 +73,8 @@ struct Center {
     /// The selected notification, by index in `entries`.
     sel: Option<usize>,
     scroll: i32,
-    dnd: Option<bool>,
+    /// The daemon's DND status line (`dnd off`, `dnd hold until 10:00`).
+    dnd: Option<String>,
     /// The daemon's answer was missing (not running).
     offline: bool,
     watch: Option<UnixStream>,
@@ -159,7 +160,7 @@ impl Center {
                 self.entries.clear();
             }
         }
-        self.dnd = ask("dnd status").map(|s| s.trim() == "dnd on");
+        self.dnd = ask("dnd status").map(|s| s.trim().to_string());
         self.rows = rows(&self.entries);
         let first = self.rows.iter().find_map(|r| match r {
             Row::Note(i) => Some(*i),
@@ -282,8 +283,16 @@ impl Center {
         let r = Rect::new(x, y, w, h);
         f.cv.round_fill(r, Self::px(4), if on { pal.accent } else { pal.panel });
         f.cv.round_frame(r, Self::px(4), pal.border, 1);
-        let fg = if on && !pal.light {
-            pal.background
+        // On the accent, whichever of the text and background colours
+        // stands out more (a dark accent in a light theme takes light text).
+        let fg = if on {
+            let lum = nirukit::theme::luminance;
+            let a = lum(pal.accent);
+            if (lum(pal.background) - a).abs() > (lum(pal.foreground) - a).abs() {
+                pal.background
+            } else {
+                pal.foreground
+            }
         } else {
             pal.foreground
         };
@@ -316,13 +325,12 @@ impl App for Center {
         }
         f.text.draw(f.cv, tx, y, &title, self.body, pal.foreground);
         let bh = self.small.height + Self::px(6);
-        let dnd_text = match self.dnd {
-            Some(true) => "Do not disturb: on",
-            Some(false) => "Do not disturb: off",
-            None => "Do not disturb: ?",
-        };
+        // The level (off, on, meeting, holding all) and its end, if timed.
+        let dnd_on = self.dnd.as_deref().is_some_and(crate::dnd::status_is_on);
+        let dnd_text = crate::dnd::centre_label(self.dnd.as_deref());
+        let dnd_text = dnd_text.as_str();
         // The Do not disturb icon (Solid while it is on), when the font has it.
-        let dnd_icon = if self.dnd == Some(true) {
+        let dnd_icon = if dnd_on {
             nirukit::icons::solid(nirukit::icons::DND)
         } else {
             nirukit::icons::DND
@@ -345,7 +353,7 @@ impl App for Center {
             y - Self::px(3),
             dnd_label,
             self.small,
-            self.dnd == Some(true),
+            dnd_on,
         );
         self.hits.push((r, Hit::Dnd));
         y += self.body.height.max(bh) + Self::px(10);

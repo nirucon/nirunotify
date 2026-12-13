@@ -18,6 +18,13 @@ max_timeout_ms = 60000
 # Urgent notifications use this timeout; they may also bypass DND if enabled.
 critical_timeout_ms = 30000
 critical_ignore_dnd = false
+# `nirunotify --dnd meeting` (the meeting work mode): only calls, reminders,
+# urgent notifications and these apps pop up. App names as the sender gives
+# them (case does not matter); [] = calls and reminders only. Calls are
+# recognised by the freedesktop `call` category, the `x-nirux-call` hint or
+# text such as "Incoming call". While the screen is presented or shared,
+# nothing pops up at any DND level. Read at start (restart NIRUNOTIFY).
+dnd_allow = ["Calendar", "nirureminder", "NIRU Reminder", "Reminders"]
 # After a lock of at least this long, what came meanwhile is one
 # "While you were away" card (urgent ones still show on their own).
 away_summary = true

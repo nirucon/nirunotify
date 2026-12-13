@@ -7,6 +7,7 @@
 
 mod center;
 mod config;
+mod dnd;
 mod history;
 mod network;
 mod osd;
@@ -22,8 +23,9 @@ use std::{
     os::unix::net::{UnixListener, UnixStream},
     path::PathBuf,
     sync::{
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
     },
     thread,
     time::{Duration, Instant},
@@ -61,6 +63,12 @@ const AWAY_ID: u32 = u32::MAX;
 const AWAY_CARD_MS: u64 = 15_000;
 /// Body lines of the card: apps, then downloads (the popup shows 8 rows).
 const AWAY_LINES: usize = 6;
+/// The id of the card shown when `--dnd hold` ends with notifications held.
+const HOLD_ID: u32 = u32::MAX - 1;
+const HOLD_CARD_MS: u64 = 20_000;
+/// A timed DND level is checked against the wall clock at least this often
+/// while it runs, so a suspend cannot stretch it (nothing runs while off).
+const DND_RECHECK: Duration = Duration::from_secs(300);
 
 /// One line per app, in the order they first came: how many, and the
 /// newest summary. Then new downloads.
@@ -187,8 +195,15 @@ struct Shared {
     next_id: u32,
     notifications: HashMap<u32, Notification>,
     history: VecDeque<Notification>,
-    dnd: bool,
+    dnd: dnd::State,
     critical_ignore_dnd: bool,
+    /// Apps that pop up during `--dnd meeting` (config `dnd_allow`).
+    dnd_allow: Vec<String>,
+    /// The screen is presented or shared (`_NIRUWM_PRESENTING`, kept by
+    /// the X thread).
+    presenting: Arc<AtomicBool>,
+    /// Wakes the DND timer thread when the level or its end changes.
+    dnd_wake: Arc<Condvar>,
     ui: Sender<UiCommand>,
     sound: Sender<String>,
     /// Feedback, power, device and lock-screen sounds, played natively.
@@ -212,6 +227,39 @@ impl Shared {
             Ok(_) => true,
             Err(e) => e.kind() == std::io::ErrorKind::WouldBlock,
         });
+    }
+
+    /// Switch DND, save it, tell the centres and the timer, and show the
+    /// summary card when `hold` ends with something held.
+    fn set_dnd(&mut self, level: dnd::Level, until: Option<u64>) {
+        if let Some(held) = self.dnd.set(level, until) {
+            self.show_hold_summary(held);
+        }
+        dnd::save(&self.dnd);
+        self.dnd_wake.notify_all();
+        self.changed();
+    }
+
+    /// End a timed level that has run out (also after a suspend).
+    fn expire_dnd(&mut self) {
+        if self.dnd.expired(history::now_secs()) {
+            self.set_dnd(dnd::Level::Off, None);
+        }
+    }
+
+    fn show_hold_summary(&self, held: u32) {
+        let (summary, body) = dnd::summary_text(held);
+        let _ = self.ui.send(UiCommand::Show(Notification {
+            id: HOLD_ID,
+            app: "NIRUX".into(),
+            summary,
+            body,
+            urgency: 1,
+            timeout_ms: HOLD_CARD_MS,
+            actions: vec![("default".into(), "Open".into())],
+            time: history::now_secs(),
+            opens: None,
+        }));
     }
 
     /// The history as `history2` hands it out.
@@ -358,13 +406,37 @@ impl NotifyIface {
             };
             shared.notifications.remove(&old_id);
         }
+        shared.expire_dnd();
+        let category = hint_text("category").unwrap_or_default();
+        let incoming = dnd::Incoming {
+            app: app_name,
+            summary,
+            body,
+            urgency,
+            category: &category,
+            call_hint: hints.get("x-nirux-call").is_some_and(|v| {
+                bool::try_from(v)
+                    .or_else(|_| u8::try_from(v).map(|n| n != 0))
+                    .unwrap_or(false)
+            }),
+        };
+        let policy = dnd::Policy {
+            critical_ignore_dnd: shared.critical_ignore_dnd,
+            allow: &shared.dnd_allow,
+        };
+        let presenting = shared.presenting.load(Ordering::Relaxed);
+        let decision = dnd::decide(shared.dnd.level, &incoming, policy, presenting);
         shared.changed();
-        if !shared.dnd || (urgency == 2 && shared.critical_ignore_dnd) {
+        if decision == dnd::Decision::Show {
             let _ = shared.ui.send(UiCommand::Show(notification));
             if !suppress_sound(&hints) {
                 play_notification_sound(&shared.sound, &sound_app(app_name, body));
             }
         } else {
+            if shared.dnd.level == dnd::Level::Hold {
+                shared.dnd.held = shared.dnd.held.saturating_add(1);
+                dnd::save(&shared.dnd);
+            }
             // DND hides the popup, but the notification still needs a bounded
             // lifetime so the client receives NotificationClosed instead of
             // waiting forever for a window that will never appear.
@@ -592,8 +664,9 @@ fn control_server(shared: Arc<Mutex<Shared>>) {
         let reply = match command {
             "sound" => match sounds::Request::parse(rest) {
                 Some(request) => {
-                    let state = shared.lock().unwrap();
-                    if state.dnd && sounds::held_by_dnd(&request.event) {
+                    let mut state = shared.lock().unwrap();
+                    state.expire_dnd();
+                    if dnd::sound_held(state.dnd.level, &request.event) {
                         sounds::debug(&format!("{}: held by Do Not Disturb", request.event));
                     } else {
                         let _ = state.feedback.send(request);
@@ -612,27 +685,28 @@ fn control_server(shared: Arc<Mutex<Shared>>) {
                     None => "uevent injection is off\n".into(),
                 }
             }
+            // `dnd on|off|toggle|meeting|hold|status [--minutes N|--until
+            // HH:MM]`; the reply is the status line (see `dnd::State`).
             "dnd" => {
-                let action = parts.next().unwrap_or("status");
+                let words: Vec<&str> = rest.split_whitespace().collect();
                 let mut state = shared.lock().unwrap();
-                if action != "status" {
-                    state.changed();
-                }
-                match action {
-                    "on" => {
-                        state.dnd = true;
-                        "dnd on".into()
+                state.expire_dnd();
+                match dnd::parse_command(&words, history::now_secs()) {
+                    Ok(dnd::Command::Status) => state.dnd.status(),
+                    Ok(dnd::Command::Set(level, until)) => {
+                        state.set_dnd(level, until);
+                        state.dnd.status()
                     }
-                    "off" => {
-                        state.dnd = false;
-                        "dnd off".into()
+                    Ok(dnd::Command::Toggle(until)) => {
+                        let level = if state.dnd.level == dnd::Level::Off {
+                            dnd::Level::On
+                        } else {
+                            dnd::Level::Off
+                        };
+                        state.set_dnd(level, until);
+                        state.dnd.status()
                     }
-                    "toggle" => {
-                        state.dnd = !state.dnd;
-                        if state.dnd { "dnd on" } else { "dnd off" }.into()
-                    }
-                    "status" => if state.dnd { "dnd on" } else { "dnd off" }.into(),
-                    _ => "dnd needs on, off, toggle or status".into(),
+                    Err(e) => e,
                 }
             }
             "history" => {
@@ -747,7 +821,7 @@ fn control_server(shared: Arc<Mutex<Shared>>) {
                 let n = shared.lock().unwrap().notifications.len();
                 format!("{n}\n")
             }
-            _ => "commands: dnd, history, history2, clear, forget ID, open ID [KEY], dismiss ID, watch, center, osd CHANNEL TEXT, sound EVENT [LEVEL], visible\n".into(),
+            _ => "commands: dnd [on|off|toggle|meeting|hold|status] [--minutes N|--until HH:MM], history, history2, clear, forget ID, open ID [KEY], dismiss ID, watch, center, osd CHANNEL TEXT, sound EVENT [LEVEL], visible\n".into(),
         };
         let _ = stream.write_all(reply.as_bytes());
     }
@@ -1146,10 +1220,17 @@ struct Ui {
     window_state_atom: Atom,
     notification_type_atom: Atom,
     above_state_atom: Atom,
+    /// `_NIRUWM_PRESENTING`, shared with the D-Bus thread's DND filter.
+    presenting: Arc<AtomicBool>,
 }
 
 impl Ui {
-    fn new(cfg: Config, rx: Receiver<UiCommand>, events: Sender<UiEvent>) -> Result<Self> {
+    fn new(
+        cfg: Config,
+        rx: Receiver<UiCommand>,
+        events: Sender<UiEvent>,
+        presenting: Arc<AtomicBool>,
+    ) -> Result<Self> {
         let (c, screen) = x11rb::connect(None)?;
         // HiDPI: NIRU_UI_SCALE, ui_scale or Xft.dpi, as every NIRUKIT app.
         let ui_scale = nirukit::look::detect_scale(&c, screen);
@@ -1206,7 +1287,20 @@ impl Ui {
             window_state_atom,
             notification_type_atom,
             above_state_atom,
+            presenting,
         })
+        .inspect(|ui| ui.read_presenting())
+    }
+
+    /// Read the presenting flag from the root (on start and when it changes).
+    fn read_presenting(&self) {
+        let on = self
+            .atoms
+            .read_cardinal(&self.c, self.root, nirux_ipc::prop::PRESENTING)
+            .ok()
+            .flatten()
+            .is_some_and(|v| v != 0);
+        self.presenting.store(on, Ordering::Relaxed);
     }
 
     /// The locker's window, as published in `_NIRU_LOCK_READY`.
@@ -1945,6 +2039,13 @@ impl Ui {
     }
 
     fn activate_command(&mut self, id: u32, key: &str) -> Result<()> {
+        if id == HOLD_ID {
+            // The summary of what `hold` kept back: open the centre.
+            if let Err(e) = spawn_center() {
+                eprintln!("nirunotify: cannot open the notification centre: {e}");
+            }
+            return self.close(id, 2, false);
+        }
         if let Some(index) = self.popups.iter().position(|p| p.id == Some(id)) {
             let popup = self.popups.remove(index);
             if key == history::OPEN_KEY {
@@ -1969,7 +2070,7 @@ impl Ui {
             popup.destroy(&self.c);
             self.layout()?;
         }
-        if notify && id != AWAY_ID {
+        if notify && id != AWAY_ID && id != HOLD_ID {
             let _ = self.events.send(UiEvent::Closed { id, reason });
         }
         Ok(())
@@ -2187,6 +2288,12 @@ impl Ui {
                     {
                         self.lock_dirty = true;
                     }
+                    Event::PropertyNotify(e)
+                        if e.window == self.root
+                            && self.atoms.is(e.atom, nirux_ipc::prop::PRESENTING) =>
+                    {
+                        self.read_presenting();
+                    }
                     Event::MapNotify(e) if Some(e.window) == self.lock_watched => {
                         self.lock_dirty = true;
                     }
@@ -2391,6 +2498,34 @@ fn sound_command(words: &[String]) -> Result<String> {
     control(&format!("sound {line}"))
 }
 
+/// Ends a timed DND level when its time comes. It sleeps on a condition
+/// variable: without a timer it never wakes by itself, with one it wakes at
+/// the end (or every `DND_RECHECK`, so a suspend cannot stretch the level).
+fn dnd_timer(shared: Arc<Mutex<Shared>>, wake: Arc<Condvar>) {
+    let mut state = shared.lock().unwrap();
+    loop {
+        state.expire_dnd();
+        let now = history::now_secs();
+        state = match state
+            .dnd
+            .until
+            .filter(|_| state.dnd.level != dnd::Level::Off)
+        {
+            Some(until) => {
+                let left = Duration::from_secs(until.saturating_sub(now)).min(DND_RECHECK);
+                match wake.wait_timeout(state, left.max(Duration::from_millis(200))) {
+                    Ok((guard, _)) => guard,
+                    Err(_) => return,
+                }
+            }
+            None => match wake.wait(state) {
+                Ok(guard) => guard,
+                Err(_) => return,
+            },
+        };
+    }
+}
+
 fn daemon() -> Result<()> {
     let cfg = Config::load()?;
     let feedback = sounds::start();
@@ -2406,12 +2541,31 @@ fn daemon() -> Result<()> {
     let (ui_tx, ui_rx) = mpsc::channel();
     let ui_wake = ui_tx.clone();
     let (event_tx, event_rx) = mpsc::channel();
+    let presenting = Arc::new(AtomicBool::new(false));
+    let dnd_wake = Arc::new(Condvar::new());
+    // A timed level survives a restart; one that ran out while NIRUNOTIFY
+    // was not running still owes its summary card.
+    let saved_dnd = dnd::load(history::now_secs());
+    let owed_summary =
+        (saved_dnd.level == dnd::Level::Off && saved_dnd.held > 0).then_some(saved_dnd.held);
+    let saved_dnd = dnd::State {
+        held: if saved_dnd.level == dnd::Level::Off {
+            0
+        } else {
+            saved_dnd.held
+        },
+        ..saved_dnd
+    };
+    dnd::save(&saved_dnd);
     let shared = Arc::new(Mutex::new(Shared {
         next_id: 1,
         notifications: HashMap::new(),
         history: VecDeque::new(),
-        dnd: false,
+        dnd: saved_dnd,
         critical_ignore_dnd: cfg.critical_ignore_dnd,
+        dnd_allow: cfg.dnd_allow.clone(),
+        presenting: presenting.clone(),
+        dnd_wake: dnd_wake.clone(),
         ui: ui_tx,
         sound: start_sound_worker(),
         feedback,
@@ -2437,7 +2591,14 @@ fn daemon() -> Result<()> {
     thread::spawn(move || router(router_connection, router_shared, event_rx));
     let control_shared = shared.clone();
     thread::spawn(move || control_server(control_shared));
-    let mut ui = Ui::new(cfg, ui_rx, event_tx)?;
+    if let Some(held) = owed_summary {
+        shared.lock().unwrap().show_hold_summary(held);
+    }
+    let timer_shared = shared.clone();
+    let _ = thread::Builder::new()
+        .name("nirunotify-dnd".into())
+        .spawn(move || dnd_timer(timer_shared, dnd_wake));
+    let mut ui = Ui::new(cfg, ui_rx, event_tx, presenting)?;
     ui.wake_ack = x_wake(&ui.c, ui_wake);
     ui.run()
 }
@@ -2456,9 +2617,22 @@ fn main() {
             println!("{}", uevents::describe());
             println!("{}", network::describe());
         }),
+        // `--dnd on|off|toggle|meeting|hold|status [--minutes N|--until
+        // HH:MM]`: prints the status line, or fails with the usage.
         "--dnd" => {
-            let action = args.get(1).map(String::as_str).unwrap_or("status");
-            control(&format!("dnd {action}")).map(|r| print!("{r}"))
+            let words = if args.len() > 1 {
+                args[1..].join(" ")
+            } else {
+                "status".into()
+            };
+            control(&format!("dnd {words}")).and_then(|r| {
+                if r.starts_with("dnd needs") || r.starts_with("--") {
+                    Err(r.into())
+                } else {
+                    print!("{r}");
+                    Ok(())
+                }
+            })
         }
         "--history" => control("history").map(|r| print!("{r}")),
         // What a notification is about (as the centre's Open), and dropping
@@ -2510,11 +2684,11 @@ fn main() {
         }),
         "" => daemon(),
         "--help" => {
-            println!("Usage: nirunotify [--dnd on|off|toggle|status|--history|--center|--open ID [KEY]|--forget ID|--count|--clear|--dismiss ID|--osd CHANNEL TEXT [--sound EVENT [LEVEL]]|--sound EVENT [LEVEL]|--check-config|--version]");
+            println!("Usage: nirunotify [--dnd on|off|toggle|meeting|hold|status [--minutes N|--until HH:MM]|--history|--center|--open ID [KEY]|--forget ID|--count|--clear|--dismiss ID|--osd CHANNEL TEXT [--sound EVENT [LEVEL]]|--sound EVENT [LEVEL]|--check-config|--version]");
             Ok(())
         }
         _ => {
-            eprintln!("Usage: nirunotify [--dnd on|off|toggle|status|--history|--center|--open ID [KEY]|--forget ID|--count|--clear|--dismiss ID|--osd CHANNEL TEXT [--sound EVENT [LEVEL]]|--sound EVENT [LEVEL]|--check-config|--version]");
+            eprintln!("Usage: nirunotify [--dnd on|off|toggle|meeting|hold|status [--minutes N|--until HH:MM]|--history|--center|--open ID [KEY]|--forget ID|--count|--clear|--dismiss ID|--osd CHANNEL TEXT [--sound EVENT [LEVEL]]|--sound EVENT [LEVEL]|--check-config|--version]");
             std::process::exit(2);
         }
     };
