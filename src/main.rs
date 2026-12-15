@@ -56,6 +56,8 @@ struct Notification {
     time: u64,
     /// What NIRUNOTIFY opens itself for its `x-nirux-open` action.
     opens: Option<Vec<String>>,
+    /// More commands it runs itself: action key (`x-nirux-open-2`) and argv.
+    runs: Vec<(String, Vec<String>)>,
 }
 
 /// The id of the "While you were away" card; no client ever gets it.
@@ -259,6 +261,7 @@ impl Shared {
             actions: vec![("default".into(), "Open".into())],
             time: history::now_secs(),
             opens: None,
+            runs: Vec::new(),
         }));
     }
 
@@ -346,7 +349,7 @@ impl NotifyIface {
         let mut actions: Vec<(String, String)> = actions
             .chunks_exact(2)
             .take(4)
-            .filter(|pair| !pair[0].is_empty() && pair[0] != history::OPEN_KEY)
+            .filter(|pair| !pair[0].is_empty() && !history::own_key(&pair[0]))
             .map(|pair| (truncate(&pair[0], 64), truncate(&pair[1], 80)))
             .collect();
         // NIRUX's own notices name what opens their subject; NIRUNOTIFY
@@ -365,6 +368,21 @@ impl NotifyIface {
                 .filter(|l| !l.trim().is_empty())
                 .unwrap_or_else(|| "Settings…".into());
             actions.push((history::OPEN_KEY.into(), label));
+        }
+        let mut runs = Vec::new();
+        for key in history::MORE_OPEN_HINTS {
+            let Some(argv) = hint_text(key).and_then(|line| history::open_argv(&line)) else {
+                continue;
+            };
+            if actions.len() >= 4 {
+                break;
+            }
+            let label = hint_text(&format!("{key}-label"))
+                .map(|l| truncate(&l, 40))
+                .filter(|l| !l.trim().is_empty())
+                .unwrap_or_else(|| "More…".into());
+            actions.push((key.to_string(), label));
+            runs.push((key.to_string(), argv));
         }
         let timeout_ms = if expire_timeout < 0 {
             None
@@ -389,6 +407,7 @@ impl NotifyIface {
             actions,
             time: history::now_secs(),
             opens,
+            runs,
         };
         shared.notifications.insert(id, notification.clone());
         shared.history.push_back(notification.clone());
@@ -762,6 +781,13 @@ fn control_server(shared: Arc<Mutex<Shared>>) {
                         match key {
                             Some(k) if k == history::OPEN_KEY => {
                                 if let Some(argv) = &n.opens {
+                                    open_command(argv);
+                                }
+                                let _ = state.ui.send(UiCommand::Close(n.id));
+                                "opened\n".into()
+                            }
+                            Some(k) if n.runs.iter().any(|(r, _)| *r == k) => {
+                                if let Some((_, argv)) = n.runs.iter().find(|(r, _)| *r == k) {
                                     open_command(argv);
                                 }
                                 let _ = state.ui.send(UiCommand::Close(n.id));
@@ -2052,6 +2078,12 @@ impl Ui {
                 if let Some(argv) = popup.notification.as_ref().and_then(|n| n.opens.as_ref()) {
                     open_command(argv);
                 }
+            } else if let Some((_, argv)) = popup
+                .notification
+                .as_ref()
+                .and_then(|n| n.runs.iter().find(|(r, _)| r == key))
+            {
+                open_command(argv);
             }
             popup.destroy(&self.c);
             self.layout()?;
@@ -2162,6 +2194,7 @@ impl Ui {
             actions: Vec::new(),
             time: history::now_secs(),
             opens: None,
+            runs: Vec::new(),
         })
     }
 
@@ -2750,6 +2783,7 @@ mod hint_tests {
             actions: Vec::new(),
             time: 0,
             opens: None,
+            runs: Vec::new(),
         }
     }
 

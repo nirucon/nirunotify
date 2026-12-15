@@ -16,9 +16,20 @@ pub const OPEN_HINT: &str = "x-nirux-open";
 pub const OPEN_LABEL_HINT: &str = "x-nirux-open-label";
 /// The action key the open hint becomes.
 pub const OPEN_KEY: &str = "x-nirux-open";
+/// More commands NIRUNOTIFY runs itself (NIRUNOTIFY 0.16): hints
+/// `x-nirux-open-2` and `x-nirux-open-3`, with `...-label`; the action keys
+/// are the hint names. NIRUX tips use them for "Next tip" and "Turn off tips".
+pub const MORE_OPEN_HINTS: [&str; 2] = ["x-nirux-open-2", "x-nirux-open-3"];
+
+/// Whether an action key is one of NIRUNOTIFY's own (a sender may not use
+/// them for its actions).
+pub fn own_key(key: &str) -> bool {
+    key == OPEN_KEY || MORE_OPEN_HINTS.contains(&key)
+}
 
 /// The programs an `x-nirux-open` command line may start: only NIRUX's own
-/// settings, launcher and manual. Anything else is ignored, so a
+/// settings, launcher and manual, and `niructl tip next|off` (the tips'
+/// "Next tip" and "Turn off tips"). Anything else is ignored, so a
 /// notification cannot make NIRUNOTIFY run an arbitrary program.
 pub fn open_argv(line: &str) -> Option<Vec<String>> {
     let argv: Vec<String> = line.split_whitespace().map(str::to_string).collect();
@@ -26,12 +37,15 @@ pub fn open_argv(line: &str) -> Option<Vec<String>> {
     let ok = match first {
         "nirusettings" | "nirulauncher" => true,
         "nirux" => argv.get(1).map(String::as_str) == Some("manual"),
+        "niructl" => {
+            argv.len() == 3 && argv[1] == "tip" && matches!(argv[2].as_str(), "next" | "off")
+        }
         _ => false,
     };
     let safe = argv.iter().all(|a| {
         a.len() <= 128
             && a.chars()
-                .all(|c| c.is_ascii_alphanumeric() || "-_.:=/+@".contains(c))
+                .all(|c| c.is_ascii_alphanumeric() || "-_.:=/+@#".contains(c))
     });
     (ok && safe && argv.len() <= 6).then_some(argv)
 }
@@ -245,6 +259,13 @@ mod tests {
             ])
         );
         assert!(open_argv("nirux manual updates").is_some());
+        assert!(open_argv("nirux manual 02-windows-and-layouts.md#marks").is_some());
+        assert!(open_argv("niructl tip next").is_some());
+        assert!(open_argv("niructl tip off").is_some());
+        assert!(open_argv("niructl tip on").is_none());
+        assert!(open_argv("niructl quit").is_none());
+        assert!(open_argv("niructl tip next now").is_none());
+        assert!(own_key("x-nirux-open-3") && !own_key("x-nirux-open-4"));
         assert!(open_argv("nirux update").is_none());
         assert!(open_argv("sh -c reboot").is_none());
         assert!(open_argv("nirusettings $(reboot)").is_none());
