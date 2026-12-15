@@ -38,6 +38,10 @@ an existing one; NIRUWM falls back to Dunst when NIRUNOTIFY is not installed.
   example `nirusettings --show niruwm:battery.frugal`) get a **Settings…**
   action that NIRUNOTIFY runs itself, also from the centre after the sender
   has gone. Only NIRUSETTINGS, NIRULAUNCHER and `nirux manual` may be named.
+  Up to two more such commands (`x-nirux-open-2`, `x-nirux-open-3`, each
+  with a `...-label` hint) become more actions; besides the three above they
+  may only be `niructl tip next` and `niructl tip off` (the NIRUX tips'
+  **Next tip** and **Turn off tips**).
 - Suppressed while NIRULOCK's `_NIRU_LOCK_READY` names a live lock window.
 - "While you were away": after a lock of 10 minutes or more, what came
   meanwhile is one card per unlock (how many per app and the newest line,
