@@ -2,6 +2,17 @@
 
 Earlier releases are described in their release notes and commit messages.
 
+## 0.16.0 (2026-12-15)
+
+### Added
+
+- `x-nirux-open-2` and `x-nirux-open-3` (each with a `-label`): up to two
+  more actions that NIRUNOTIFY runs itself, also after the sender has gone,
+  from the popup or with `--open ID KEY`. Senders cannot use these keys for
+  anything else.
+- `niructl tip next` and `niructl tip off` are allowed actions (NIRUX
+  tips), and manual topics may carry an `#anchor`.
+
 ## 0.15.0 (2026-12-13)
 
 ### Added

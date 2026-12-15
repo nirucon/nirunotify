@@ -493,7 +493,7 @@ dependencies = [
 
 [[package]]
 name = "nirunotify"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "blocking",
  "indexmap",
